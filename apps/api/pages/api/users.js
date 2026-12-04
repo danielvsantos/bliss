@@ -8,6 +8,24 @@ import { PASSWORD_MIN_LENGTH } from '../../utils/passwordPolicy.js';
 import { withAuth } from '../../utils/withAuth.js';
 import { AuthService } from '../../services/auth.service.js';
 
+/**
+ * Fields any tenant member may see about a user (#78 H3). Never the
+ * password hash or salt, provider ids or session state.
+ */
+const PUBLIC_USER_SELECT = Object.freeze({
+  id: true,
+  email: true,
+  tenantId: true,
+  name: true,
+  role: true,
+  provider: true,
+  profilePictureUrl: true,
+  birthDate: true,
+  relationshipType: true,
+  preferredLocale: true,
+  createdAt: true,
+});
+
 export default withAuth(async function handler(req, res) {
 
   // Apply rate limiting
@@ -61,7 +79,8 @@ async function handleGet(req, res, user) {
   }
   if (id) {
     const foundUser = await prisma.user.findUnique({
-      where: { id: String(id) }
+      where: { id: String(id) },
+      select: PUBLIC_USER_SELECT,
     });
 
     if (!foundUser || foundUser.tenantId !== tenantId) {
@@ -72,7 +91,8 @@ async function handleGet(req, res, user) {
     return;
   } else {
     const users = await prisma.user.findMany({
-      where: { tenantId: tenantId }
+      where: { tenantId: tenantId },
+      select: PUBLIC_USER_SELECT,
     });
     res.status(StatusCodes.OK).json(users);
     return;
@@ -163,7 +183,8 @@ async function handlePost(req, res, user) {
         birthDate: validBirthDate || null,
         relationshipType: relationshipType || null,
         preferredLocale: preferredLocale || null
-      }
+      },
+      select: PUBLIC_USER_SELECT,
     });
 
     res.status(StatusCodes.CREATED).json(newUser);
@@ -192,6 +213,13 @@ async function handlePut(req, res, user) {
   if (!id) {
      res.status(StatusCodes.BAD_REQUEST).json({ error: 'User ID is required in query parameters.' });
      return;
+  }
+
+  // Members may edit their own profile only; admins may edit anyone in the
+  // tenant (#78 M6).
+  if (user.role !== 'admin' && String(id) !== String(user.id)) {
+    res.status(StatusCodes.FORBIDDEN).json({ error: 'You can only edit your own profile.' });
+    return;
   }
 
   // Validate relationshipType if provided
@@ -260,7 +288,8 @@ async function handlePut(req, res, user) {
 
     const updatedUser = await prisma.user.update({
       where: { id: String(id) },
-      data: updateData
+      data: updateData,
+      select: PUBLIC_USER_SELECT,
     });
 
     res.status(StatusCodes.OK).json(updatedUser);
