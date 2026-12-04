@@ -64,7 +64,7 @@ export const ROUTE_MATRIX: Record<string, RouteSpec> = {
   'analytics.js': { auth: 'withAuth', methods: RW_ALL(['GET', 'POST', 'PUT', 'DELETE']) },
   'analytics/tags.js': { auth: 'withAuth', methods: RW_ALL(['GET']) },
   'banks.js': { auth: 'withAuth', methods: RW_ALL(['GET', 'POST']) },
-  'currency-rates.js': { auth: 'withAuth', methods: RW_ALL(['GET', 'POST', 'PUT', 'DELETE']) },
+  'currency-rates.js': { auth: 'withAuth', inlineAdmin: ['POST', 'PUT', 'DELETE'], methods: WRITES_DENIED(['GET', 'POST', 'PUT', 'DELETE']) },
   'countries.js': { auth: 'public', methods: { GET: 'P/P' } },
   'currencies.js': { auth: 'public', methods: { GET: 'P/P' } },
   'ticker/search.js': { auth: 'withAuth', methods: RW_ALL(['GET']) },

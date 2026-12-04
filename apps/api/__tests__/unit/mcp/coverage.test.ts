@@ -55,10 +55,10 @@ describe('MCP coverage of reachable REST operations', () => {
     }
   });
 
-  it('totals: 89 reachable, 69 covered, 20 excluded', () => {
-    expect(reachable.size).toBe(89);
+  it('totals: 86 reachable, 69 covered, 17 excluded', () => {
+    expect(reachable.size).toBe(86);
     expect([...reachable].filter((o) => wrapped.has(o)).length).toBe(69);
-    expect(excluded.size).toBe(20);
+    expect(excluded.size).toBe(17);
   });
 
   it('no file upload or Plaid connection operation is wrapped (AC2)', () => {

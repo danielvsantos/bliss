@@ -662,9 +662,6 @@ These REST operations are reachable with an integration key but have no tool, on
 | `GET /api/plaid/items` | Plaid connections are managed in the app |
 | `GET /api/plaid/accounts` | Plaid connections are managed in the app |
 | `GET /api/plaid/sync-logs` | Plaid connections are managed in the app |
-| `POST /api/currency-rates` | Reference-data writes stay in the app |
-| `PUT /api/currency-rates` | Reference-data writes stay in the app |
-| `DELETE /api/currency-rates` | Reference-data writes stay in the app |
 | `GET /api/transactions/export` | CSV export; search_transactions pages the same data |
 | `POST /api/analytics` | Analytics cache maintenance, not user data (501 today) |
 | `PUT /api/analytics` | Analytics cache maintenance, not user data (501 today) |

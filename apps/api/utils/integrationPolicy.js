@@ -64,6 +64,8 @@ export const INTEGRATION_DENYLIST = Object.freeze([
   { prefix: '/api/accounts', methods: 'NON_GET' },
   { prefix: '/api/categories', methods: 'NON_GET' },
   { prefix: '/api/tenants', methods: 'NON_GET' },
+  // FX rates are a global table shared by every tenant (#78 H4).
+  { prefix: '/api/currency-rates', methods: 'NON_GET' },
 ]);
 
 /**
