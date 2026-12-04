@@ -32,9 +32,23 @@ function locationBlocks(text: string): string[] {
 describe('nginx security headers', () => {
   it('the snippet sets the four headers on every status code', () => {
     expect(snippet).toMatch(/add_header X-Frame-Options "DENY" always;/);
-    expect(snippet).toMatch(/add_header Content-Security-Policy "frame-ancestors 'none'" always;/);
+    expect(snippet).toMatch(/add_header Content-Security-Policy "[^"]*frame-ancestors 'none'[^"]*" always;/);
     expect(snippet).toMatch(/add_header X-Content-Type-Options "nosniff" always;/);
     expect(snippet).toMatch(/add_header Referrer-Policy "strict-origin-when-cross-origin" always;/);
+  });
+
+  it('the CSP only lets our own bundle and Plaid Link run scripts (#78 H1)', () => {
+    const csp = snippet.match(/add_header Content-Security-Policy "([^"]*)" always;/)?.[1] ?? '';
+    const directives = Object.fromEntries(
+      csp.split(';').map((d) => d.trim()).filter(Boolean).map((d) => {
+        const [name, ...values] = d.split(/\s+/);
+        return [name, values];
+      }),
+    );
+    expect(directives['script-src']).toEqual(["'self'", 'https://cdn.plaid.com']);
+    expect(directives['object-src']).toEqual(["'none'"]);
+    expect(directives['base-uri']).toEqual(["'self'"]);
+    expect(csp).not.toMatch(/unsafe-inline|unsafe-eval/);
   });
 
   it('every location block includes the snippet', () => {
