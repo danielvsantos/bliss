@@ -41,7 +41,7 @@
       "were bumped and this entry keeps SDK and docs transitives (openai,",
       "@anthropic-ai/sdk, zod-to-json-schema, @scalar, nextra) on the patched line."
     ],
-    "//overrides-78-audit": "#78 (2026-12 audit): ws ^8.23.1 (GHSA pong DoS), hono / @hono/node-server under @modelcontextprotocol/sdk (path and middleware bypasses), fast-xml-parser ^5.12.1 (ReDoS; @google-cloud/storage), qs ^6.16.1, cross-spawn ^7.1.0 (Windows-only, dev tooling).",
+    "//overrides-78-audit": "#78 (2026-12 audit): ws ^8.23.1 (GHSA pong DoS), hono / @hono/node-server under @modelcontextprotocol/sdk (path and middleware bypasses), fast-xml-parser ^5.12.1 (ReDoS; @google-cloud/storage), qs ^6.16.1, cross-spawn ^7.1.0 (Windows-only, dev tooling), dompurify ^3.5.1 (GHSA-hrxw-jjj6-2g2j, docs site via @scalar).",
     "//overrides-follow-redirects": "follow-redirects ^1.16.2: GHSA-mrwp-f3q8-3g9p (high; axios under plaid, api and backend still resolves 1.16.1).",
     "//auditConfig": [
       "Audit allowlist: advisories that genuinely cannot be fixed. Read by",
@@ -95,7 +95,7 @@
       "unplugin@1": "^1.16.1",
       "body-parser@1": "^1.20.9",
       "body-parser@2": "^2.4.0",
-      "dompurify": "^3.4.17",
+      "dompurify": "^3.5.1",
       "zod": "^4.6.7",
       "hono": "^4.13.23",
       "@hono/node-server": "^2.1.11",
