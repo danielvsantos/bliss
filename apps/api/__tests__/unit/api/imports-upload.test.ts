@@ -185,6 +185,36 @@ describe('POST /api/imports/upload', () => {
     );
   });
 
+  it('never puts the client filename in the storage key (path traversal, #78)', async () => {
+    mockFormidableParse.mockImplementation((_req: any, cb: Function) => {
+      cb(null, { adapterId: ['5'], accountId: ['10'] }, {
+        file: [{
+          filepath: '/tmp/test.csv',
+          originalFilename: '../../../../../../app/server.js',
+          mimetype: 'text/csv',
+        }],
+      });
+    });
+    mockPrisma.importAdapter.findFirst.mockResolvedValueOnce({ id: 5, name: 'Bank CSV', matchSignature: {} });
+    mockPrisma.account.findFirst.mockResolvedValueOnce({ id: 10 });
+    mockStorageAdapter.uploadFile.mockResolvedValueOnce(undefined);
+    mockPrisma.stagedImport.create.mockResolvedValueOnce({ id: 43 });
+    mockProduceEvent.mockResolvedValueOnce(undefined);
+
+    const res = makeRes();
+    handler(makeReq() as NextApiRequest, res as unknown as NextApiResponse);
+    await vi.waitFor(() => expect(res._status).toBe(202), { timeout: 2000 });
+
+    const [, key] = mockStorageAdapter.uploadFile.mock.calls[0];
+    expect(key).toBe('imports/tenant-1/mock-uuid.csv');
+    expect(mockPrisma.stagedImport.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ fileName: 'server.js' }) }),
+    );
+    expect(mockProduceEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ fileStorageKey: 'imports/tenant-1/mock-uuid.csv' }),
+    );
+  });
+
   it('validates accountId belongs to tenant', async () => {
     mockFormidableParse.mockImplementation((_req: any, cb: Function) => {
       cb(null, { adapterId: ['5'], accountId: ['999'] }, {

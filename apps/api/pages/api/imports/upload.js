@@ -9,6 +9,7 @@ import { cors } from '../../../utils/cors.js';
 import * as Sentry from '@sentry/nextjs';
 import { produceEvent } from '../../../utils/produceEvent.js';
 import { withAuth } from '../../../utils/withAuth.js';
+import { displayFileName, storageExtension } from '../../../utils/importFileName.js';
 
 export const config = {
   api: {
@@ -116,10 +117,13 @@ export default withAuth(async function handler(req, res) {
           }
         }
 
-        // Upload file to storage (local filesystem or GCS)
-        const storageKey = `imports/${user.tenantId}/${uuidv4()}-${file.originalFilename}`;
+        // Upload file to storage (local filesystem or GCS). The client's
+        // filename never reaches the storage key: it is attacker-controlled
+        // (`../` segments escaped LOCAL_STORAGE_DIR). The key is a UUID plus an
+        // allow-listed extension; the name is kept only as display metadata.
+        const storageKey = `imports/${user.tenantId}/${uuidv4()}${storageExtension(file)}`;
         await storage.uploadFile(file.filepath, storageKey);
-        console.log(`File ${file.originalFilename} uploaded to storage: ${storageKey}`);
+        console.log(`Import file uploaded to storage: ${storageKey}`);
 
         // Create StagedImport record (status: PROCESSING)
         // accountId is null for native adapter (each row carries its own account)
@@ -129,7 +133,7 @@ export default withAuth(async function handler(req, res) {
             userId: user.id,
             accountId: (accountId && !isNaN(accountId)) ? accountId : null,
             status: 'PROCESSING',
-            fileName: file.originalFilename || 'unknown.csv',
+            fileName: displayFileName(file.originalFilename),
             adapterName: adapter.name,
           },
         });
