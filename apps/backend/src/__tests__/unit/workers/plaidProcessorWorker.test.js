@@ -102,6 +102,7 @@ jest.mock('../../../config/classificationConfig', () => ({
   DEFAULT_REVIEW_THRESHOLD: 0.70,
   TOP_N_SEEDS: 10,
   PHASE2_CONCURRENCY: 3,
+  isAutoPromotable: jest.requireActual('../../../config/classificationConfig').isAutoPromotable,
 }));
 
 // p-limit is ESM-only; remapped to a CJS shim via jest.config.js moduleNameMapper.

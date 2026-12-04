@@ -28,6 +28,7 @@ import handler from '../../../pages/api/users.js';
 import prisma from '../../../prisma/prisma.js';
 import { createIsolatedTenant, teardownTenant } from '../../helpers/tenant.js';
 import { AuthService } from '../../../services/auth.service.js';
+import { createTenantUser } from '../../helpers/integration.js';
 
 // ---------------------------------------------------------------------------
 // req / res factories
@@ -206,7 +207,7 @@ describe('POST /api/users — user creation with password', () => {
     await handler(req as NextApiRequest, res as unknown as NextApiResponse);
 
     expect(res._status).toBe(400);
-    expect((res._body as { error: string }).error).toMatch(/6 characters/i);
+    expect((res._body as { error: string }).error).toMatch(/8 characters/i);
   });
 
   it('returns 400 when email is missing', async () => {
@@ -314,5 +315,104 @@ describe('POST /api/users — user creation with password', () => {
     await handler(req as NextApiRequest, res as unknown as NextApiResponse);
 
     expect(res._status).toBe(403);
+  });
+});
+
+describe('/api/users — field exposure and edit rights (#78 H3, M6)', () => {
+  let tenantId: string;
+  let adminToken: string;
+  let adminUserId: string;
+  let member: { userId: string; token: string };
+  let viewer: { userId: string; token: string };
+
+  const SECRET_FIELDS = ['passwordHash', 'passwordSalt', 'providerId', 'sessionsRevokedAt'];
+
+  beforeAll(async () => {
+    ({ tenantId, token: adminToken, userId: adminUserId } = await createIsolatedTenant('users-exposure'));
+    const { hash, salt } = await AuthService.hashPassword('adminpass123');
+    await prisma.user.update({ where: { id: adminUserId }, data: { passwordHash: hash, passwordSalt: salt } });
+    member = await createTenantUser(tenantId, 'member');
+    viewer = await createTenantUser(tenantId, 'viewer');
+  });
+
+  afterAll(async () => {
+    await teardownTenant(tenantId);
+  });
+
+  it('never returns password hashes in the list, even to a viewer', async () => {
+    const res = makeRes();
+    await handler(makeReq({ method: 'GET', cookies: { token: viewer.token } }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(200);
+    const users = res._body as Record<string, unknown>[];
+    expect(users.length).toBeGreaterThanOrEqual(3);
+    for (const u of users) {
+      for (const field of SECRET_FIELDS) expect(u).not.toHaveProperty(field);
+      expect(u).toHaveProperty('email');
+    }
+  });
+
+  it('never returns password hashes for a single user', async () => {
+    const res = makeRes();
+    await handler(makeReq({ method: 'GET', cookies: { token: member.token }, query: { id: adminUserId } }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(200);
+    for (const field of SECRET_FIELDS) expect(res._body).not.toHaveProperty(field);
+  });
+
+  it('never returns password hashes from create', async () => {
+    const res = makeRes();
+    await handler(makeReq({
+      cookies: { token: adminToken },
+      body: { email: uniqueEmail('-noleak'), password: 'testpass123' },
+    }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(201);
+    for (const field of SECRET_FIELDS) expect(res._body).not.toHaveProperty(field);
+  });
+
+  it('lets a member edit their own profile, without leaking hashes', async () => {
+    const res = makeRes();
+    await handler(makeReq({
+      method: 'PUT', cookies: { token: member.token }, query: { id: member.userId }, body: { name: 'Me' },
+    }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(200);
+    expect((res._body as { name: string }).name).toBe('Me');
+    for (const field of SECRET_FIELDS) expect(res._body).not.toHaveProperty(field);
+  });
+
+  it("refuses a member editing another user's profile", async () => {
+    const res = makeRes();
+    await handler(makeReq({
+      method: 'PUT', cookies: { token: member.token }, query: { id: adminUserId }, body: { name: 'Hijacked' },
+    }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(403);
+    const admin = await prisma.user.findUnique({ where: { id: adminUserId }, select: { name: true } });
+    expect(admin?.name).not.toBe('Hijacked');
+  });
+
+  it('lets a member save their profile with their own, unchanged role (Settings → Users sends it)', async () => {
+    const res = makeRes();
+    await handler(makeReq({
+      method: 'PUT', cookies: { token: member.token }, query: { id: member.userId }, body: { name: 'Me again', role: 'member' },
+    }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(200);
+    const row = await prisma.user.findUnique({ where: { id: member.userId }, select: { role: true } });
+    expect(row?.role).toBe('member');
+  });
+
+  it('refuses a member promoting themselves', async () => {
+    const res = makeRes();
+    await handler(makeReq({
+      method: 'PUT', cookies: { token: member.token }, query: { id: member.userId }, body: { role: 'admin' },
+    }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(403);
+    const row = await prisma.user.findUnique({ where: { id: member.userId }, select: { role: true } });
+    expect(row?.role).toBe('member');
+  });
+
+  it("lets an admin edit another user's profile", async () => {
+    const res = makeRes();
+    await handler(makeReq({
+      method: 'PUT', cookies: { token: adminToken }, query: { id: member.userId }, body: { name: 'Renamed' },
+    }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(200);
   });
 });

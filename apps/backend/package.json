@@ -19,7 +19,7 @@
     "prisma:studio": "prisma studio --schema=../../prisma/schema.prisma"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.90.0",
+    "@anthropic-ai/sdk": "^0.91.1",
     "@bliss/shared": "workspace:*",
     "@google-cloud/storage": "^7.19.0",
     "@google/generative-ai": "^0.24.1",
@@ -41,7 +41,7 @@
     "p-limit": "^7.3.0",
     "papaparse": "^5.5.3",
     "plaid": "^41.0.0",
-    "uuid": "^11.1.0",
+    "uuid": "^11.1.1",
     "winston": "^3.17.0",
     "zod": "^4.6.7"
   },

@@ -107,12 +107,25 @@ describe('smartImportWorker — helper functions', () => {
 
     it('preserves AI source on auto-confirm (does not overwrite with USER_OVERRIDE)', () => {
       const rowData = { status: 'PENDING' };
-      const result = { categoryId: 10, confidence: 0.92, source: 'VECTOR_MATCH_GLOBAL' };
+      const result = { categoryId: 10, confidence: 0.92, source: 'VECTOR_MATCH' };
       const categoryById = makeCategoryMap();
 
       applyClassificationToRowData(rowData, result, 0.90, categoryById);
 
       expect(rowData.status).toBe('CONFIRMED');
+      expect(rowData.classificationSource).toBe('VECTOR_MATCH');
+    });
+
+    it('never auto-confirms a cross-tenant VECTOR_MATCH_GLOBAL (#78 M2)', () => {
+      const rowData = { status: 'PENDING' };
+      const result = { categoryId: 10, confidence: 0.92, source: 'VECTOR_MATCH_GLOBAL' };
+      const categoryById = makeCategoryMap();
+
+      const wasAutoConfirmed = applyClassificationToRowData(rowData, result, 0.50, categoryById);
+
+      expect(wasAutoConfirmed).toBe(false);
+      expect(rowData.status).toBe('PENDING');
+      expect(rowData.suggestedCategoryId).toBe(10);
       expect(rowData.classificationSource).toBe('VECTOR_MATCH_GLOBAL');
     });
 

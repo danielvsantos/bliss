@@ -344,3 +344,58 @@ describe('POST /api/plaid/webhook', () => {
     expect(res._body).toEqual({ received: true });
   });
 });
+
+describe('POST /api/plaid/webhook — signed body (#78 M5)', () => {
+  const rawBody = JSON.stringify({
+    webhook_type: 'TRANSACTIONS',
+    webhook_code: 'SYNC_UPDATES_AVAILABLE',
+    item_id: 'plaid-item-abc',
+  }, null, 2);
+  const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: 'kid-1' })).toString('base64url');
+  const token = `${header}.payload.sig`;
+
+  async function signedPayload(bodyHash: string) {
+    const jose = await import('jose');
+    vi.mocked(jose.importJWK).mockResolvedValue({} as never);
+    vi.mocked(jose.compactVerify).mockResolvedValue({
+      payload: Buffer.from(JSON.stringify({ iat: Math.floor(Date.now() / 1000), request_body_sha256: bodyHash })),
+    } as never);
+    mockPlaidClient.webhookVerificationKeyGet.mockResolvedValue({ data: { key: { kty: 'EC' } } });
+  }
+
+  it('accepts a body whose SHA-256 matches the signed hash', async () => {
+    process.env.NODE_ENV = 'production';
+    const { createHash } = await import('crypto');
+    await signedPayload(createHash('sha256').update(rawBody).digest('hex'));
+    mockPrisma.plaidItem.findFirst.mockResolvedValueOnce({ id: 'internal-item-1', tenantId: 'tenant-123', status: 'ACTIVE' });
+
+    const req = makeReq({ body: rawBody as unknown as NextApiRequest['body'], headers: { 'plaid-verification': token } });
+    const res = makeRes();
+    await handler(req as NextApiRequest, res as unknown as NextApiResponse);
+
+    expect(res._status).toBe(200);
+  });
+
+  it('rejects a validly signed token carrying a different body', async () => {
+    process.env.NODE_ENV = 'production';
+    const { createHash } = await import('crypto');
+    await signedPayload(createHash('sha256').update('{"other":true}').digest('hex'));
+
+    const req = makeReq({ body: rawBody as unknown as NextApiRequest['body'], headers: { 'plaid-verification': token } });
+    const res = makeRes();
+    await handler(req as NextApiRequest, res as unknown as NextApiResponse);
+
+    expect(res._status).toBe(401);
+    expect(mockProduceEvent).not.toHaveBeenCalled();
+  });
+
+  it('rejects a token that is not ES256', async () => {
+    process.env.NODE_ENV = 'production';
+    const hs = Buffer.from(JSON.stringify({ alg: 'HS256', kid: 'kid-1' })).toString('base64url');
+    const req = makeReq({ body: rawBody as unknown as NextApiRequest['body'], headers: { 'plaid-verification': `${hs}.p.s` } });
+    const res = makeRes();
+    await handler(req as NextApiRequest, res as unknown as NextApiResponse);
+
+    expect(res._status).toBe(401);
+  });
+});

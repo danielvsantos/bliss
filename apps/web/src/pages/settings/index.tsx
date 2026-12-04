@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useMetadata } from "@/hooks/use-metadata";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useEnableBankingEnabled } from "@/hooks/use-enable-banking";
+import { useRecentAuth } from "@/hooks/use-recent-auth";
 import {
   getTenantMeta,
   setTenantMeta,
@@ -157,6 +158,8 @@ export default function SettingsPage() {
   const isMobile = useIsMobile();
   // Enable Banking (#132) shares the history window; mention it only when configured.
   const enableBankingEnabled = useEnableBankingEnabled();
+  // Deleting the workspace needs a recent sign-in (#78 M1).
+  const recentAuth = useRecentAuth();
 
   // `?tab=<value>` deep-links a tab (e.g. the Processing tab from a
   // notification or Maintenance's "See progress"). Admin-only tabs fall back
@@ -314,7 +317,7 @@ export default function SettingsPage() {
 
     setIsDeleting(true);
     try {
-      await api.deleteTenant(tenantId);
+      await recentAuth.withReauthRetry(() => api.deleteTenant(tenantId));
       toast({
         title: "Account deleted",
         description: "Your account and all associated data have been permanently deleted.",
@@ -574,7 +577,8 @@ export default function SettingsPage() {
               </div>
             </Card>
 
-            {/* Danger Zone Card */}
+            {/* Danger Zone Card — admins only (#78 M1) */}
+            {user?.role === "admin" && (
             <Card className="overflow-hidden p-0 gap-0 border-destructive/30" style={{
               boxShadow: "0 1px 2px rgba(229,152,155,0.06), 0 4px 16px rgba(229,152,155,0.10), 0 12px 40px rgba(229,152,155,0.08), inset 0 1px 0 rgba(255,255,255,0.90)",
             }}>
@@ -644,6 +648,7 @@ export default function SettingsPage() {
                 </div>
               </div>
             </Card>
+            )}
           </TabsContent>
 
           {/* ═══════ COUNTRIES & CURRENCIES TAB ═══════ */}
@@ -1097,6 +1102,7 @@ export default function SettingsPage() {
 
       <ChangePasswordDialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen} />
       <SignOutOthersDialog open={signOutOthersOpen} onOpenChange={setSignOutOthersOpen} />
+      {recentAuth.dialog}
     </div>
   );
 }

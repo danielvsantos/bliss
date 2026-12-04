@@ -51,6 +51,7 @@ import { GroupCard } from '@/components/review/group-card';
 import { TxDataRow } from '@/components/review/tx-data-row';
 import { ViewToggle } from '@/components/review/view-toggle';
 import { DeepDiveDrawer, type DrawerSaveData } from '@/components/review/deep-dive-drawer';
+import { safeHtmlT } from '@/lib/safe-html-t';
 
 // ─── ReviewItem Mappers ─────────────────────────────────────────────
 
@@ -1523,13 +1524,12 @@ export default function TransactionReviewPage() {
               <DialogHeader>
                 <DialogTitle>{t('review.confirmMatchingTitle')}</DialogTitle>
                 <DialogDescription>
-                  <span dangerouslySetInnerHTML={{ __html: t('review.confirmMatchingDescription', {
+                  <span dangerouslySetInnerHTML={{ __html: safeHtmlT(t, 'review.confirmMatchingDescription', {
                     count: otherCount,
                     verb: otherCount === 1 ? 'is' : 'are',
                     plural: otherCount !== 1 ? 's' : '',
                     description: item.description,
                     category: effectiveCategoryName,
-                    interpolation: { escapeValue: false },
                   }) }} />
                 </DialogDescription>
               </DialogHeader>
@@ -1649,11 +1649,10 @@ export default function TransactionReviewPage() {
           <DialogHeader>
             <DialogTitle>{t('review.promoteMatchingTitle')}</DialogTitle>
             <DialogDescription>
-              <span dangerouslySetInnerHTML={{ __html: t('review.promoteMatchingDescription', {
+              <span dangerouslySetInnerHTML={{ __html: safeHtmlT(t, 'review.promoteMatchingDescription', {
                 count: pendingApproveMatches.length,
                 plural: pendingApproveMatches.length !== 1 ? 's' : '',
                 description: pendingApproveItem?.description,
-                interpolation: { escapeValue: false },
               }) }} />
             </DialogDescription>
           </DialogHeader>

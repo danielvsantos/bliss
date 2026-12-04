@@ -4,8 +4,27 @@ import * as Sentry from '@sentry/nextjs';
 import { RelationshipType } from '@prisma/client'; // Import the enum
 import { cors } from '../../utils/cors.js';
 import { rateLimiters } from '../../utils/rateLimit.js';
+import { PASSWORD_MIN_LENGTH } from '../../utils/passwordPolicy.js';
 import { withAuth } from '../../utils/withAuth.js';
 import { AuthService } from '../../services/auth.service.js';
+
+/**
+ * Fields any tenant member may see about a user (#78 H3). Never the
+ * password hash or salt, provider ids or session state.
+ */
+const PUBLIC_USER_SELECT = Object.freeze({
+  id: true,
+  email: true,
+  tenantId: true,
+  name: true,
+  role: true,
+  provider: true,
+  profilePictureUrl: true,
+  birthDate: true,
+  relationshipType: true,
+  preferredLocale: true,
+  createdAt: true,
+});
 
 export default withAuth(async function handler(req, res) {
 
@@ -60,7 +79,8 @@ async function handleGet(req, res, user) {
   }
   if (id) {
     const foundUser = await prisma.user.findUnique({
-      where: { id: String(id) }
+      where: { id: String(id) },
+      select: PUBLIC_USER_SELECT,
     });
 
     if (!foundUser || foundUser.tenantId !== tenantId) {
@@ -71,7 +91,8 @@ async function handleGet(req, res, user) {
     return;
   } else {
     const users = await prisma.user.findMany({
-      where: { tenantId: tenantId }
+      where: { tenantId: tenantId },
+      select: PUBLIC_USER_SELECT,
     });
     res.status(StatusCodes.OK).json(users);
     return;
@@ -98,8 +119,8 @@ async function handlePost(req, res, user) {
       res.status(StatusCodes.BAD_REQUEST).json({ error: 'Invalid email format.' });
       return;
   }
-  if (!password || password.length < 6) {
-    res.status(StatusCodes.BAD_REQUEST).json({ error: 'Password is required and must be at least 6 characters.' });
+  if (typeof password !== 'string' || password.length < PASSWORD_MIN_LENGTH) {
+    res.status(StatusCodes.BAD_REQUEST).json({ error: `Password is required and must be at least ${PASSWORD_MIN_LENGTH} characters.` });
     return;
   }
   if (name && (name.length < 1 || name.length > 100)) { // Allow name length 1
@@ -162,7 +183,8 @@ async function handlePost(req, res, user) {
         birthDate: validBirthDate || null,
         relationshipType: relationshipType || null,
         preferredLocale: preferredLocale || null
-      }
+      },
+      select: PUBLIC_USER_SELECT,
     });
 
     res.status(StatusCodes.CREATED).json(newUser);
@@ -193,6 +215,13 @@ async function handlePut(req, res, user) {
      return;
   }
 
+  // Members may edit their own profile only; admins may edit anyone in the
+  // tenant (#78 M6).
+  if (user.role !== 'admin' && String(id) !== String(user.id)) {
+    res.status(StatusCodes.FORBIDDEN).json({ error: 'You can only edit your own profile.' });
+    return;
+  }
+
   // Validate relationshipType if provided
   if (relationshipType && !Object.values(RelationshipType).includes(relationshipType)) {
       res.status(StatusCodes.BAD_REQUEST).json({ error: 'Invalid relationshipType provided.', validTypes: Object.values(RelationshipType) });
@@ -217,8 +246,11 @@ async function handlePut(req, res, user) {
     return;
   }
 
-  // Validate role if provided — only admins may change roles
-  if (role !== undefined) {
+  // Validate role if provided — only admins may change roles. A non-admin
+  // (who can only edit their own profile) re-sending their own role is a
+  // no-op, not a role change: Settings → Users always sends it.
+  const roleChangeRequested = role !== undefined && !(user.role !== 'admin' && role === user.role);
+  if (roleChangeRequested) {
     if (user.role !== 'admin') {
       res.status(StatusCodes.FORBIDDEN).json({ error: 'Only admins can change user roles.' });
       return;
@@ -250,7 +282,7 @@ async function handlePut(req, res, user) {
     if (req.body.hasOwnProperty('birthDate')) updateData.birthDate = validBirthDate;
     if (req.body.hasOwnProperty('relationshipType')) updateData.relationshipType = relationshipType;
     if (req.body.hasOwnProperty('preferredLocale')) updateData.preferredLocale = preferredLocale;
-    if (req.body.hasOwnProperty('role')) updateData.role = role;
+    if (roleChangeRequested) updateData.role = role;
 
     if (Object.keys(updateData).length === 0) {
         res.status(StatusCodes.BAD_REQUEST).json({ error: 'No valid fields provided for update.' });
@@ -259,7 +291,8 @@ async function handlePut(req, res, user) {
 
     const updatedUser = await prisma.user.update({
       where: { id: String(id) },
-      data: updateData
+      data: updateData,
+      select: PUBLIC_USER_SELECT,
     });
 
     res.status(StatusCodes.OK).json(updatedUser);

@@ -23,6 +23,7 @@ const { computeTransactionHash, buildDuplicateHashSet } = require('../utils/tran
 const { isInvestmentEnrichmentComplete } = require('@bliss/shared/portfolio');
 const {
     DEFAULT_AUTO_PROMOTE_THRESHOLD,
+    isAutoPromotable,
     DEFAULT_REVIEW_THRESHOLD,
     TOP_N_SEEDS,
     PHASE2_CONCURRENCY,
@@ -122,11 +123,12 @@ function applyClassificationToRowData(rowData, result, autoPromoteThreshold, cat
         rowData.enrichmentType = 'INVESTMENT';
     }
 
-    // Auto-confirm high-confidence results from any source.
-    // Investment rows are NEVER auto-confirmed — they require user enrichment.
+    // Auto-confirm high-confidence results (never a cross-tenant
+    // VECTOR_MATCH_GLOBAL, #78 M2). Investment rows are NEVER auto-confirmed —
+    // they require user enrichment.
     if (
         !isInvestmentCategory &&
-        result.confidence >= autoPromoteThreshold &&
+        isAutoPromotable(result, autoPromoteThreshold) &&
         rowData.status === 'PENDING'
     ) {
         rowData.status = 'CONFIRMED';

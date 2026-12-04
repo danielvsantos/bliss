@@ -60,6 +60,8 @@ When no tenant-scoped vector match exists, the same embedding is compared agains
 
 **Why the discount?** A `GlobalEmbedding` row was confirmed by a different tenant whose categories may differ slightly from the current tenant's. The 0.92 factor ensures VECTOR_MATCH_GLOBAL scores almost never reach `DEFAULT_AUTO_PROMOTE_THRESHOLD (0.90)` so they typically appear in the Quick Seed interview rather than being silently auto-promoted.
 
+**Never auto-promoted (#78 M2).** `GlobalEmbedding` is written from any tenant's corrections, so a cross-tenant match is only ever a suggestion: `isAutoPromotable()` (`config/classificationConfig.js`) refuses `VECTOR_MATCH_GLOBAL` whatever its confidence and whatever the tenant's `autoPromoteThreshold`. Plaid rows stay in review (and in the Quick Seed interview on an initial sync); smart-import rows stay `PENDING` with the suggestion filled in.
+
 **GlobalEmbedding rows are only created when** a user confirms a seed against a *default category* (one with a non-null `defaultCategoryCode`). Custom tenant-only categories never contribute to the global pool.
 
 **Index**: An IVFFlat index on `embedding` (`vector_cosine_ops`, `lists=100`) makes queries fast even as the table grows.

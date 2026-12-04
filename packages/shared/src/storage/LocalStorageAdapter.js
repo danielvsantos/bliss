@@ -13,12 +13,31 @@ export class LocalStorageAdapter {
   }
 
   /**
+   * Absolute path for a storage key, refusing any key that resolves outside
+   * the base directory (absolute keys, `..` segments). Callers build keys
+   * from server-generated parts, but this is the last line of defence.
+   * @param {string} storageKey
+   * @returns {string}
+   */
+  resolveKey(storageKey) {
+    if (typeof storageKey !== 'string' || storageKey === '' || storageKey.includes('\0')) {
+      throw new Error('Invalid storage key');
+    }
+    const base = path.resolve(this.baseDir);
+    const target = path.resolve(base, storageKey);
+    if (target === base || !target.startsWith(base + path.sep)) {
+      throw new Error('Invalid storage key: resolves outside the storage directory');
+    }
+    return target;
+  }
+
+  /**
    * Upload (copy) a local file to the storage directory.
    * @param {string} localPath — absolute path to the source file
    * @param {string} storageKey — relative key (e.g., "imports/1/uuid-file.csv")
    */
   async uploadFile(localPath, storageKey) {
-    const destPath = path.join(this.baseDir, storageKey);
+    const destPath = this.resolveKey(storageKey);
     const destDir = path.dirname(destPath);
 
     // Create parent directories if they don't exist
@@ -32,7 +51,7 @@ export class LocalStorageAdapter {
    * @param {string} destPath — absolute path to write the file
    */
   async downloadFile(storageKey, destPath) {
-    const srcPath = path.join(this.baseDir, storageKey);
+    const srcPath = this.resolveKey(storageKey);
 
     if (!fs.existsSync(srcPath)) {
       throw new Error(`File not found in local storage: ${storageKey}`);
@@ -48,7 +67,7 @@ export class LocalStorageAdapter {
    * @param {string} storageKey — relative key
    */
   async deleteFile(storageKey) {
-    const filePath = path.join(this.baseDir, storageKey);
+    const filePath = this.resolveKey(storageKey);
     try {
       fs.unlinkSync(filePath);
     } catch (err) {

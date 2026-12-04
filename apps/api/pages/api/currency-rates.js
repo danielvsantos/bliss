@@ -19,6 +19,14 @@ export default withAuth(async function handler(req, res) {
   if (cors(req, res)) return;
 
   try {
+    // CurrencyRate is a global table shared by every tenant (#78 H4): only a
+    // tenant admin may write, only manual rows, never a provider's rate.
+    // Integration keys are refused by the denylist (utils/integrationPolicy.js).
+    if (['POST', 'PUT', 'DELETE'].includes(req.method) && req.user.role !== 'admin') {
+      res.status(StatusCodes.FORBIDDEN).json({ error: 'Only an admin can change currency rates' });
+      return;
+    }
+
     switch (req.method) {
       case 'GET':
         await handleGet(req, res);
@@ -45,6 +53,42 @@ export default withAuth(async function handler(req, res) {
     });
   }
 });
+
+/** Rows written by the FX-rate providers (backend currencyService). */
+const PROVIDER_IDS = new Set(['twelvedata', 'currencylayer']);
+const MANUAL_PROVIDER = 'manual';
+
+/** True for a rate fetched from a provider: users may not change it. */
+function isProviderRate(rate) {
+  return Boolean(rate?.provider) && PROVIDER_IDS.has(String(rate.provider).toLowerCase());
+}
+
+/**
+ * A manual rate must be a real calendar day, not in the future: the backend
+ * reads the table before calling the provider and never overwrites a row, so
+ * a future-dated manual rate would win over the provider forever.
+ * @returns {string|null} an error message, or null when acceptable.
+ */
+function rateDateError(year, month, day, now = new Date()) {
+  const y = parseInt(year, 10);
+  const m = parseInt(month, 10);
+  const d = parseInt(day, 10);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)
+    || date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) {
+    return 'year, month and day must form a valid date';
+  }
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  if (date.getTime() > todayUtc) return 'Currency rates cannot be set for future dates';
+  return null;
+}
+
+function refuseProviderRate(res) {
+  res.status(StatusCodes.CONFLICT).json({
+    error: 'This rate comes from the FX provider and cannot be changed',
+    code: 'PROVIDER_RATE',
+  });
+}
 
 // Helper function to validate currencies for a tenant
 async function validateCurrencies(currencyFrom, currencyTo, tenantId) {
@@ -178,10 +222,15 @@ async function handleGet(req, res) {
 async function handlePost(req, res) {
   const tenantId = req.user.tenantId;
   try {
-    const { year, month, day, currencyFrom, currencyTo, value, provider } = req.body;
+    const { year, month, day, currencyFrom, currencyTo, value } = req.body;
 
     if (!year || !month || !day || !currencyFrom || !currencyTo || !value) {
       res.status(StatusCodes.BAD_REQUEST).json({ error: 'Missing required fields' });
+      return;
+    }
+    const dateError = rateDateError(year, month, day);
+    if (dateError) {
+      res.status(StatusCodes.BAD_REQUEST).json({ error: dateError });
       return;
     }
 
@@ -209,19 +258,26 @@ async function handlePost(req, res) {
       return;
     }
 
+    const rateKey = {
+      year: parseInt(year, 10),
+      month: parseInt(month, 10),
+      day: parseInt(day, 10),
+      currencyFrom: currencyFrom.toUpperCase(),
+      currencyTo: currencyTo.toUpperCase(),
+    };
+    const existing = await prisma.currencyRate.findUnique({
+      where: { year_month_day_currencyFrom_currencyTo: rateKey },
+    });
+    if (isProviderRate(existing)) {
+      refuseProviderRate(res);
+      return;
+    }
+
     const newCurrencyRate = await prisma.currencyRate.upsert({
-      where: {
-        year_month_day_currencyFrom_currencyTo: {
-          year: parseInt(year, 10),
-          month: parseInt(month, 10),
-          day: parseInt(day, 10),
-          currencyFrom: currencyFrom.toUpperCase(),
-          currencyTo: currencyTo.toUpperCase(),
-        },
-      },
+      where: { year_month_day_currencyFrom_currencyTo: rateKey },
       update: {
         value: value,
-        provider,
+        provider: MANUAL_PROVIDER,
         updatedAt: new Date(),
       },
       create: {
@@ -231,7 +287,7 @@ async function handlePost(req, res) {
         currencyFrom: currencyFrom.toUpperCase(),
         currencyTo: currencyTo.toUpperCase(),
         value: value,
-        provider,
+        provider: MANUAL_PROVIDER,
       }
     });
 
@@ -256,9 +312,14 @@ async function handlePut(req, res) {
       return;
     }
 
-    const { year, month, day, currencyFrom, currencyTo, value, provider } = req.body;
-    if (!year || !month || !day || !currencyFrom || !currencyTo || !value || !provider) {
+    const { year, month, day, currencyFrom, currencyTo, value } = req.body;
+    if (!year || !month || !day || !currencyFrom || !currencyTo || !value) {
       res.status(StatusCodes.BAD_REQUEST).json({ error: 'Missing required fields' });
+      return;
+    }
+    const dateError = rateDateError(year, month, day);
+    if (dateError) {
+      res.status(StatusCodes.BAD_REQUEST).json({ error: dateError });
       return;
     }
 
@@ -294,6 +355,10 @@ async function handlePut(req, res) {
       res.status(StatusCodes.NOT_FOUND).json({ error: 'Currency Rate not found' });
       return;
     }
+    if (isProviderRate(existing)) {
+      refuseProviderRate(res);
+      return;
+    }
 
     const updated = await prisma.currencyRate.update({
       where: { id: currencyRateId },
@@ -304,7 +369,7 @@ async function handlePut(req, res) {
         currencyFrom: currencyFrom.toUpperCase(),
         currencyTo: currencyTo.toUpperCase(),
         value: value,
-        provider,
+        provider: MANUAL_PROVIDER,
         updatedAt: new Date(),
       }
     });
@@ -336,6 +401,10 @@ async function handleDelete(req, res) {
 
     if (!existing) {
       res.status(StatusCodes.NOT_FOUND).json({ error: 'Currency Rate not found' });
+      return;
+    }
+    if (isProviderRate(existing)) {
+      refuseProviderRate(res);
       return;
     }
 

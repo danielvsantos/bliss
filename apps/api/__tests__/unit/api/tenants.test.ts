@@ -19,11 +19,12 @@ vi.mock('../../../utils/rateLimit.js', () => ({
 }));
 
 const mockUser = { id: 1, tenantId: 'test-tenant-123', role: 'admin', email: 'admin@test.com' };
+let userOverride: Record<string, unknown> = {};
 
 vi.mock('../../../utils/withAuth.js', () => ({
   withAuth: (handler: any) => {
     return async (req: any, res: any) => {
-      req.user = { ...mockUser };
+      req.user = { ...mockUser, authenticatedAt: new Date(), ...userOverride };
       return handler(req, res);
     };
   },
@@ -85,7 +86,7 @@ vi.mock('../../../utils/produceEvent.js', () => ({
   produceEvent: mockProduceEvent,
 }));
 
-import handler from '../../../pages/api/tenants.js';
+import handler, { memberTenantUpdateProblem } from '../../../pages/api/tenants.js';
 
 // ---------------------------------------------------------------------------
 // req / res factories
@@ -115,6 +116,7 @@ function makeRes() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  userOverride = {};
 });
 
 // ---------------------------------------------------------------------------
@@ -249,6 +251,64 @@ describe('DELETE /api/tenants', () => {
     await handler(req as NextApiRequest, res as unknown as NextApiResponse);
 
     expect(res._status).toBe(204);
+  });
+});
+
+describe('DELETE /api/tenants — authorization (#78 M1)', () => {
+  it('refuses a member', async () => {
+    userOverride = { role: 'member' };
+    const req = makeReq({ method: 'DELETE', query: { id: 'test-tenant-123' } });
+    const res = makeRes();
+    await handler(req as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(403);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('asks an admin without a recent sign-in to confirm', async () => {
+    userOverride = { authenticatedAt: new Date(Date.now() - 60 * 60 * 1000) };
+    const req = makeReq({ method: 'DELETE', query: { id: 'test-tenant-123' } });
+    const res = makeRes();
+    await handler(req as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(403);
+    expect(res._body).toMatchObject({ code: 'REAUTH_REQUIRED' });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('PUT /api/tenants — members may only add (#78 M1)', () => {
+  const current = {
+    currencies: [{ currencyId: 'EUR', isDefault: true }, { currencyId: 'USD', isDefault: false }],
+    countries: [{ countryId: 'ES', isDefault: true }],
+    tenantBanks: [{ bankId: 1 }],
+  };
+
+  it('allows adding currencies, countries and banks', () => {
+    expect(memberTenantUpdateProblem({ currencies: ['EUR', 'USD', 'BRL'], countries: ['ES', 'BR'], bankIds: [1, 2] }, current)).toBeNull();
+    expect(memberTenantUpdateProblem({ currencies: ['eur', 'usd'] }, current)).toBeNull();
+    expect(memberTenantUpdateProblem({}, current)).toBeNull();
+  });
+
+  it('refuses name, plan and display currency', () => {
+    expect(memberTenantUpdateProblem({ name: 'x' }, current)).toMatch(/admin/);
+    expect(memberTenantUpdateProblem({ plan: 'pro' }, current)).toMatch(/admin/);
+    expect(memberTenantUpdateProblem({ portfolioCurrency: 'USD' }, current)).toMatch(/admin/);
+  });
+
+  it('refuses removals and a new default', () => {
+    expect(memberTenantUpdateProblem({ currencies: ['EUR'] }, current)).toMatch(/remove/);
+    expect(memberTenantUpdateProblem({ currencies: ['USD', 'EUR'] }, current)).toMatch(/default/);
+    expect(memberTenantUpdateProblem({ bankIds: [] }, current)).toMatch(/remove/);
+    expect(memberTenantUpdateProblem({ bankIds: [2] }, current)).toMatch(/remove/);
+  });
+
+  it('the handler refuses a member rename before writing', async () => {
+    userOverride = { role: 'member' };
+    mockPrisma.tenant.findUnique.mockResolvedValueOnce({ id: 'test-tenant-123', ...current }).mockResolvedValueOnce({ id: 'test-tenant-123' });
+    const req = makeReq({ method: 'PUT', query: { id: 'test-tenant-123' }, body: { name: 'Mine now' } });
+    const res = makeRes();
+    await handler(req as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(403);
+    expect(mockPrisma.tenant.update).not.toHaveBeenCalled();
   });
 });
 

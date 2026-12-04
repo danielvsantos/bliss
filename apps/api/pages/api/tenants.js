@@ -5,6 +5,7 @@ import { cors } from '../../utils/cors.js';
 import { rateLimiters } from '../../utils/rateLimit.js';
 import { produceEvent } from '../../utils/produceEvent.js';
 import { withAuth } from '../../utils/withAuth.js';
+import { requireRecentAuth } from '../../utils/recentAuth.js';
 
 // Function to transform tenant data - MOVED TO TOP LEVEL FOR REUSE
 const transformTenantData = (tenant) => {
@@ -152,7 +153,7 @@ async function handlePut(req, res, user) {
     // --- Start Change: Fetch original currencies + portfolioCurrency before update ---
     const originalTenantState = await prisma.tenant.findUnique({
       where: { id },
-      include: { currencies: true }
+      include: { currencies: true, countries: true, tenantBanks: true }
     });
     const originalCurrencies = originalTenantState?.currencies.map(c => c.currencyId).sort() || [];
     const originalPortfolioCurrency = originalTenantState?.portfolioCurrency || 'USD';
@@ -166,6 +167,18 @@ async function handlePut(req, res, user) {
     if (!tenant) {
       res.status(StatusCodes.NOT_FOUND).json({ error: 'Tenant not found' });
       return;
+    }
+
+    // Non-admins (#78 M1): the bank-link flow lets a member enable a new
+    // currency or country for the accounts they connect, so a member may
+    // only ADD to the lists — never rename the workspace, change its plan or
+    // display currency, or remove a currency, country or bank.
+    if (user.role !== 'admin') {
+      const problem = memberTenantUpdateProblem(req.body, originalTenantState);
+      if (problem) {
+        res.status(StatusCodes.FORBIDDEN).json({ error: problem });
+        return;
+      }
     }
 
     // Validate countries, currencies, AND banks
@@ -337,6 +350,14 @@ async function handleDelete(req, res, user) {
       return;
     }
 
+    // Deleting the workspace erases every member's data: admins only, with a
+    // recent sign-in (#78 M1).
+    if (user.role !== 'admin') {
+      res.status(StatusCodes.FORBIDDEN).json({ error: 'Only an admin can delete the workspace' });
+      return;
+    }
+    if (!requireRecentAuth(req, res)) return;
+
     // Check if the tenant exists
     const tenant = await prisma.tenant.findUnique({
       where: { id },
@@ -436,3 +457,43 @@ async function handleDelete(req, res, user) {
     });
   }
 } 
+
+/**
+ * Why a non-admin's PUT /api/tenants is refused, or null when it only adds
+ * currencies, countries or banks (#78 M1).
+ *
+ * Lists are only rewritten when sent (currencies / countries: non-empty;
+ * bankIds: any array, and [] clears them). A member's list must keep every
+ * existing entry, and for currencies / countries the same default entry
+ * (the handler makes the first entry the default).
+ * @param {object} body
+ * @param {{ currencies?: {currencyId: string, isDefault?: boolean}[], countries?: {countryId: string, isDefault?: boolean}[], tenantBanks?: {bankId: number}[] } | null} current
+ * @returns {string|null}
+ */
+export function memberTenantUpdateProblem(body = {}, current) {
+  const has = (key) => Object.prototype.hasOwnProperty.call(body, key);
+  if (has('name') || has('plan') || has('portfolioCurrency')) {
+    return 'Only an admin can change the workspace name, plan or display currency';
+  }
+  const upper = (v) => String(v).toUpperCase();
+  const int = (v) => parseInt(v, 10);
+  const keeps = (requested, existingRows, key, normalise, { emptyClears = false, keepDefault = false } = {}) => {
+    if (!Array.isArray(requested)) return true;
+    if (requested.length === 0 && !emptyClears) return true;
+    const next = requested.map(normalise);
+    const nextSet = new Set(next);
+    const existing = existingRows.map((row) => normalise(row[key]));
+    if (!existing.every((value) => nextSet.has(value))) return false;
+    if (keepDefault) {
+      const currentDefault = existingRows.find((row) => row.isDefault);
+      if (currentDefault && next[0] !== normalise(currentDefault[key])) return false;
+    }
+    return true;
+  };
+  if (!keeps(body.currencies, current?.currencies ?? [], 'currencyId', upper, { keepDefault: true })
+    || !keeps(body.countries, current?.countries ?? [], 'countryId', upper, { keepDefault: true })
+    || !keeps(body.bankIds, current?.tenantBanks ?? [], 'bankId', int, { emptyClears: true })) {
+    return 'Only an admin can remove currencies, countries or banks, or change the default';
+  }
+  return null;
+}

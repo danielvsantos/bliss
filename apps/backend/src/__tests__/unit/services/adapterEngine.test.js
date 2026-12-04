@@ -24,6 +24,7 @@ const {
   detectAdapter,
   parseFile,
   inferDateFormat,
+  getColumnValue,
 } = require('../../../services/adapterEngine');
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -376,5 +377,18 @@ describe('adapterEngine', () => {
       const { rows } = await parseFile(csv, makeAdapterWithDate('MM/DD/YYYY'), 'csv');
       expect(rows[0].date.toISOString().slice(0, 10)).toBe('2024-01-20');
     });
+  });
+});
+
+describe('getColumnValue — export formula guard round-trip (#78 L1)', () => {
+  it('strips the apostrophe the export adds before formula characters', () => {
+    expect(getColumnValue({ d: "'=SUM(A1)" }, 'd')).toBe('=SUM(A1)');
+    expect(getColumnValue({ d: "'-ATM" }, 'd')).toBe('-ATM');
+    expect(getColumnValue({ a: "'+x", b: 'y' }, ['a', 'b'])).toBe('+x - y');
+  });
+
+  it('leaves other apostrophes alone', () => {
+    expect(getColumnValue({ d: "'Til Dawn" }, 'd')).toBe("'Til Dawn");
+    expect(getColumnValue({ d: "McDonald's" }, 'd')).toBe("McDonald's");
   });
 });

@@ -19,11 +19,12 @@ vi.mock('../../../utils/rateLimit.js', () => ({
 }));
 
 const mockUser = { id: 1, tenantId: 'test-tenant-123', role: 'admin', email: 'admin@test.com' };
+const userOverride: { role?: string } = {};
 
 vi.mock('../../../utils/withAuth.js', () => ({
   withAuth: (handler: any) => {
     return async (req: any, res: any) => {
-      req.user = { ...mockUser };
+      req.user = { ...mockUser, ...userOverride };
       return handler(req, res);
     };
   },
@@ -45,6 +46,7 @@ const { mockPrisma } = vi.hoisted(() => ({
       findMany: vi.fn(),
       findUnique: vi.fn(),
       upsert: vi.fn(),
+      update: vi.fn(),
       delete: vi.fn(),
     },
     tenantCurrency: {
@@ -88,6 +90,7 @@ function makeRes() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  delete userOverride.role;
 });
 
 // ---------------------------------------------------------------------------
@@ -184,6 +187,77 @@ describe('DELETE /api/currency-rates', () => {
 
     expect(res._status).toBe(204);
     expect(mockPrisma.currencyRate.delete).toHaveBeenCalledWith({ where: { id: 5 } });
+  });
+});
+
+describe('Global FX rates are protected (#78 H4)', () => {
+  const BODY = { year: 2026, month: 3, day: 1, currencyFrom: 'USD', currencyTo: 'EUR', value: 0.93 };
+
+  it.each([
+    ['POST', {}],
+    ['PUT', { id: '5' }],
+    ['DELETE', { id: '5' }],
+  ])('refuses %s from a non-admin', async (method, query) => {
+    userOverride.role = 'member';
+    const res = makeRes();
+    await handler(makeReq({ method, query, body: BODY }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(403);
+    expect(mockPrisma.currencyRate.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.currencyRate.update).not.toHaveBeenCalled();
+    expect(mockPrisma.currencyRate.delete).not.toHaveBeenCalled();
+  });
+
+  it('stores a manual rate as provider "manual", whatever the client sends', async () => {
+    mockValidCurrencies();
+    mockPrisma.currencyRate.findUnique.mockResolvedValueOnce(null);
+    mockPrisma.currencyRate.upsert.mockResolvedValueOnce({ id: 1 });
+    const res = makeRes();
+    await handler(makeReq({ method: 'POST', body: { ...BODY, provider: 'twelvedata' } }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(201);
+    const args = mockPrisma.currencyRate.upsert.mock.calls[0][0];
+    expect(args.create.provider).toBe('manual');
+    expect(args.update.provider).toBe('manual');
+  });
+
+  it("refuses to overwrite a provider's rate on POST", async () => {
+    mockValidCurrencies();
+    mockPrisma.currencyRate.findUnique.mockResolvedValueOnce({ id: 9, provider: 'twelvedata' });
+    const res = makeRes();
+    await handler(makeReq({ method: 'POST', body: BODY }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(409);
+    expect(res._body.code).toBe('PROVIDER_RATE');
+    expect(mockPrisma.currencyRate.upsert).not.toHaveBeenCalled();
+  });
+
+  it("refuses to edit a provider's rate", async () => {
+    mockValidCurrencies();
+    mockPrisma.currencyRate.findUnique.mockResolvedValueOnce({ id: 5, provider: 'CurrencyLayer' });
+    const res = makeRes();
+    await handler(makeReq({ method: 'PUT', query: { id: '5' }, body: BODY }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(409);
+    expect(mockPrisma.currencyRate.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses to delete a provider's rate", async () => {
+    mockPrisma.currencyRate.findUnique.mockResolvedValueOnce({ id: 5, provider: 'twelvedata', currencyFrom: 'USD', currencyTo: 'EUR' });
+    const res = makeRes();
+    await handler(makeReq({ method: 'DELETE', query: { id: '5' } }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(409);
+    expect(mockPrisma.currencyRate.delete).not.toHaveBeenCalled();
+  });
+
+  it('refuses a future-dated or impossible rate', async () => {
+    const next = new Date();
+    next.setUTCDate(next.getUTCDate() + 2);
+    for (const date of [
+      { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() },
+      { year: 2026, month: 2, day: 30 },
+    ]) {
+      const res = makeRes();
+      await handler(makeReq({ method: 'POST', body: { ...BODY, ...date } }) as NextApiRequest, res as unknown as NextApiResponse);
+      expect(res._status).toBe(400);
+    }
+    expect(mockPrisma.currencyRate.upsert).not.toHaveBeenCalled();
   });
 });
 

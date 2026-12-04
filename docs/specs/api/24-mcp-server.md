@@ -250,7 +250,10 @@ currencies/countries, transaction years, thresholds). #98 made `POST
 (65 → 67 covered, 21 → 20 excluded). #100 added `GET /api/activity`, wrapped
 by `get_processing_status` (87 → 88 reachable, 67 → 68 covered). #141 added
 `PATCH /api/transactions/bulk`, wrapped by `bulk_update_transactions`
-(88 → 89 reachable, 68 → 69 covered).
+(88 → 89 reachable, 68 → 69 covered). #78 put `POST`/`PUT`/`DELETE
+/api/currency-rates` on the integration denylist (a global table shared by
+every tenant), removing their three exclusions (89 → 86 reachable, 20 → 17
+excluded).
 
 ## 24.10. Tests
 
@@ -259,7 +262,7 @@ by `get_processing_status` (87 → 88 reachable, 67 → 68 covered). #141 added
 | `unit/mcp/core.test.ts` | Shaping, cursors, `capResponse`, error mapping, loopback headers/timeouts/errors, registry counts and annotations, `isViewerPostAllowed` |
 | `unit/mcp/tools.test.ts` | Each tool's exact REST call(s) and output shape (fake loopback) |
 | `unit/mcp/auth.test.ts` | withAuth viewer POST allowance (exact path), `mcpTool` sanitisation, `wrapTool` logging |
-| `unit/mcp/coverage.test.ts` | 89 reachable / 69 covered / 20 excluded; no upload or Plaid-connection tool |
+| `unit/mcp/coverage.test.ts` | 86 reachable / 69 covered / 17 excluded; no upload or Plaid-connection tool |
 | `unit/mcp/reference.test.ts` | The committed tool reference matches the registry |
 | `integration/api/mcp/protocol.test.ts` | SDK client end to end: 22/42 tools by role (read-only never sees `create_bank` / `create_account`), auth 401s, 405s, stateless, IP forwarding, smoke script |
 | `integration/api/mcp/workflows.test.ts` | `update_transaction` ≡ REST PUT (DB, events, feedback, logs); Plaid approve + bulk promote; import review/commit/cancel; manual values; subscription merge/unmerge; `bulk_update_transactions` 150 rows in 3 calls and `search_transactions` exact-amount match (#141); workspace setup (`create_bank` created → existing, `create_account` duplicate one-liner, owner default, usable by `list_accounts` / `create_transaction`, account number never in output or logs) |

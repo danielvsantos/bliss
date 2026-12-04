@@ -39,6 +39,35 @@ export function isTrustedOrigin(req) {
 }
 
 /**
+ * CSRF check for cookie-authenticated writes (#78 H2), applied by withAuth to
+ * every non-GET/HEAD/OPTIONS request whose credential is the session cookie.
+ *
+ * Unlike isTrustedOrigin(), a request with neither `Origin` nor `Referer` is
+ * allowed: browsers always send `Origin` on a cross-site POST/PUT/PATCH/DELETE
+ * (an HTML form included, `null` from opaque contexts), so a request without
+ * either comes from a non-browser client, which cannot ride a victim's
+ * cookies. A present but untrusted `Origin` (or, without one, `Referer`) is
+ * refused.
+ *
+ * @param {import('next').NextApiRequest} req
+ * @returns {boolean} true when the request is a cross-site write to refuse
+ */
+export function isUntrustedCookieWrite(req) {
+  const trusted = new Set(allowedOrigins().map(originOf).filter(Boolean));
+  const origin = req.headers?.origin;
+  if (origin !== undefined) {
+    const parsed = originOf(origin);
+    return parsed === null || !trusted.has(parsed);
+  }
+  const referer = req.headers?.referer;
+  if (referer !== undefined) {
+    const parsed = originOf(referer);
+    return parsed === null || !trusted.has(parsed);
+  }
+  return false;
+}
+
+/**
  * Responds `403 UNTRUSTED_ORIGIN` and returns false when the request's origin
  * is not trusted; returns true otherwise.
  * @param {import('next').NextApiRequest} req
