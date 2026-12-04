@@ -34,6 +34,42 @@ import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../prisma/prisma';
 import { produceEvent } from '../../../utils/produceEvent.js';
 import { importJWK, compactVerify } from 'jose';
+import { createHash, timingSafeEqual } from 'crypto';
+
+// The signature covers the raw body (`request_body_sha256`), so Next.js must
+// not parse it first (#78 M5).
+export const config = {
+  api: { bodyParser: false },
+};
+
+const MAX_WEBHOOK_BODY_BYTES = 1024 * 1024;
+
+/**
+ * The request body as text. Reads the stream (production); a body already
+ * attached to `req` (tests, or a custom server) is used as is — an object is
+ * re-serialised, which never matches a Plaid signature, so it fails closed.
+ * @param {import('http').IncomingMessage & { body?: unknown }} req
+ * @returns {Promise<string>}
+ */
+async function readRawBody(req) {
+  if (typeof req.body === 'string') return req.body;
+  if (Buffer.isBuffer(req.body)) return req.body.toString('utf8');
+  if (req.body && typeof req.body === 'object') return JSON.stringify(req.body);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_WEBHOOK_BODY_BYTES) throw new Error('Webhook body too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/** Constant-time comparison of two hex digests. */
+function sameDigest(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
 
 // ── Webhook Key Cache ──────────────────────────────────────────────────────────
 // Plaid's verification keys rotate infrequently (announced via webhook).
@@ -56,12 +92,14 @@ async function getVerificationKey(kid) {
 
 /**
  * Verify the `Plaid-Verification` header.
- * Confirms the request was signed by Plaid and is not a replay (max 5-min age).
+ * Confirms the request was signed by Plaid, is not a replay (max 5-min age)
+ * and that the body is the one Plaid signed (`request_body_sha256`, #78 M5).
  *
  * @param {import('http').IncomingMessage} req
+ * @param {string} rawBody
  * @returns {Promise<boolean>} true if valid, false otherwise.
  */
-async function verifyWebhookSignature(req) {
+async function verifyWebhookSignature(req, rawBody) {
   const token = req.headers['plaid-verification'];
   if (!token) {
     console.warn('[webhook] Missing plaid-verification header');
@@ -74,6 +112,10 @@ async function verifyWebhookSignature(req) {
     const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
     const { kid } = header;
 
+    if (header.alg !== 'ES256') {
+      console.warn('[webhook] Unexpected JWT algorithm');
+      return false;
+    }
     if (!kid) {
       console.warn('[webhook] JWT header is missing kid');
       return false;
@@ -84,13 +126,21 @@ async function verifyWebhookSignature(req) {
     const publicKey = await importJWK(jwk, 'ES256');
 
     // Verify the JWT signature. compactVerify throws on failure.
-    const { payload: rawPayload } = await compactVerify(token, publicKey);
+    const { payload: rawPayload } = await compactVerify(token, publicKey, { algorithms: ['ES256'] });
     const payload = JSON.parse(Buffer.from(rawPayload).toString('utf8'));
 
     // Reject stale tokens to prevent replay attacks (5-minute window).
     const now = Math.floor(Date.now() / 1000);
     if (!payload.iat || now - payload.iat > 300) {
       console.warn('[webhook] JWT is stale or missing iat — possible replay attack');
+      return false;
+    }
+
+    // The signed token must be for THIS body: without this check a captured
+    // token could carry any body for five minutes.
+    const bodyHash = createHash('sha256').update(rawBody, 'utf8').digest('hex');
+    if (!sameDigest(payload.request_body_sha256, bodyHash)) {
+      console.warn('[webhook] Body hash does not match the signed request_body_sha256');
       return false;
     }
 
@@ -113,9 +163,16 @@ export default async function handler(req, res) {
     return res.status(StatusCodes.METHOD_NOT_ALLOWED).end();
   }
 
+  let rawBody;
+  try {
+    rawBody = await readRawBody(req);
+  } catch {
+    return res.status(StatusCodes.REQUEST_TOO_LONG).json({ error: 'Body too large' });
+  }
+
   // ── Signature Verification ─────────────────────────────────────────────────
   if (process.env.NODE_ENV === 'production') {
-    const isValid = await verifyWebhookSignature(req).catch((err) => {
+    const isValid = await verifyWebhookSignature(req, rawBody).catch((err) => {
       Sentry.captureException(err);
       return false;
     });
@@ -128,7 +185,13 @@ export default async function handler(req, res) {
     console.warn('[webhook] Skipping signature verification in non-production environment');
   }
 
-  const { webhook_type, webhook_code, item_id, error: plaidError } = req.body;
+  let body;
+  try {
+    body = JSON.parse(rawBody || '{}');
+  } catch {
+    return res.status(StatusCodes.BAD_REQUEST).json({ error: 'Invalid JSON' });
+  }
+  const { webhook_type, webhook_code, item_id, error: plaidError } = body ?? {};
 
   console.log(`[webhook] ${webhook_type}.${webhook_code} — item_id: ${item_id}`);
 
