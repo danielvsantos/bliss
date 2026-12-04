@@ -33,7 +33,7 @@ async function getHistoricalStockPrice(symbol, date, { exchange, currency } = {}
     const url = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${symbol}&apikey=${ALPHA_VANTAGE_API_KEY}&outputsize=full`;
 
     await sleep(AV_THROTTLE_MS);
-    logger.info(`[StockService] Calling Alpha Vantage API for ${symbol}`, { url });
+    logger.info(`[StockService] Calling Alpha Vantage API for ${symbol}`); // never log the URL: it carries the API key (#78 L3)
 
     try {
         const response = await axios.get(url, { timeout: 10000 });

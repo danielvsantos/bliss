@@ -142,10 +142,15 @@ export default withAuth(async function handler(req, res) {
   }
 });
 
-function csvEscape(value) {
+export function csvEscape(value) {
   if (!value) return '';
-  const str = String(value);
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+  let str = String(value);
+  // Bank text is written by third parties (a transfer reference, a merchant
+  // name): a cell that starts like a formula is prefixed with an apostrophe
+  // so a spreadsheet shows it as text instead of running it (#78 L1). The
+  // import side strips the guard again (adapterEngine `unguardFormula`).
+  if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
+  if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;

@@ -320,3 +320,16 @@ describe('GET /api/transactions/export', () => {
     expect(res._headers['Content-Disposition']).toBe(`attachment; filename="bliss-export-${today}.csv"`);
   });
 });
+
+describe('csvEscape — spreadsheet formula guard (#78 L1)', () => {
+  it('prefixes cells that start like a formula', async () => {
+    const { csvEscape } = await import('../../../pages/api/transactions/export.js');
+    expect(csvEscape('=HYPERLINK("http://x","y")')).toBe(`"'=HYPERLINK(""http://x"",""y"")"`);
+    expect(csvEscape('+1')).toBe("'+1");
+    expect(csvEscape('-cmd')).toBe("'-cmd");
+    expect(csvEscape('@SUM(A1)')).toBe("'@SUM(A1)");
+    expect(csvEscape('Coffee, shop')).toBe('"Coffee, shop"');
+    expect(csvEscape('Plain')).toBe('Plain');
+    expect(csvEscape('')).toBe('');
+  });
+});

@@ -206,7 +206,7 @@ export function withAuth(handler, { optional = false, requireRole } = {}) {
     let decoded;
     for (const secret of secrets) {
       try {
-        decoded = jwt.verify(token, secret);
+        decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
         break;
       } catch {
         // Try next secret

@@ -372,18 +372,27 @@ function resolveAmount(row, columnMapping, amountStrategy) {
  * Get a column value from a row using the mapping.
  * Supports string (single column) or array (concatenation).
  */
+/**
+ * Undo the spreadsheet formula guard the transaction export adds (#78 L1):
+ * a cell written as `'=…`, `'+…`, `'-…` or `'@…` reads back without the
+ * apostrophe, so a Bliss export re-imports unchanged.
+ */
+function unguardFormula(value) {
+  return /^'[=+\-@\t\r]/.test(value) ? value.slice(1) : value;
+}
+
 function getColumnValue(row, mapping) {
   if (!mapping) return null;
 
   if (Array.isArray(mapping)) {
     // Concatenate multiple columns
     const parts = mapping
-      .map((col) => (row[col] || '').trim())
+      .map((col) => unguardFormula(String(row[col] || '').trim()))
       .filter((v) => v.length > 0);
     return parts.length > 0 ? parts.join(' - ') : null;
   }
 
-  return row[mapping] !== undefined ? String(row[mapping]).trim() : null;
+  return row[mapping] !== undefined ? unguardFormula(String(row[mapping]).trim()) : null;
 }
 
 // ─── File Parsing ────────────────────────────────────────────────────────────
@@ -568,6 +577,7 @@ async function parseFile(fileContent, adapter, fileType = 'csv') {
 
 module.exports = {
   getAdaptersForTenant,
+  getColumnValue,
   invalidateAdapterCache,
   detectAdapter,
   parseFile,
