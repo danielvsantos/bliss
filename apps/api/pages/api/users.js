@@ -246,8 +246,11 @@ async function handlePut(req, res, user) {
     return;
   }
 
-  // Validate role if provided — only admins may change roles
-  if (role !== undefined) {
+  // Validate role if provided — only admins may change roles. A non-admin
+  // (who can only edit their own profile) re-sending their own role is a
+  // no-op, not a role change: Settings → Users always sends it.
+  const roleChangeRequested = role !== undefined && !(user.role !== 'admin' && role === user.role);
+  if (roleChangeRequested) {
     if (user.role !== 'admin') {
       res.status(StatusCodes.FORBIDDEN).json({ error: 'Only admins can change user roles.' });
       return;
@@ -279,7 +282,7 @@ async function handlePut(req, res, user) {
     if (req.body.hasOwnProperty('birthDate')) updateData.birthDate = validBirthDate;
     if (req.body.hasOwnProperty('relationshipType')) updateData.relationshipType = relationshipType;
     if (req.body.hasOwnProperty('preferredLocale')) updateData.preferredLocale = preferredLocale;
-    if (req.body.hasOwnProperty('role')) updateData.role = role;
+    if (roleChangeRequested) updateData.role = role;
 
     if (Object.keys(updateData).length === 0) {
         res.status(StatusCodes.BAD_REQUEST).json({ error: 'No valid fields provided for update.' });

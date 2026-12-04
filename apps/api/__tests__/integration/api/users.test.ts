@@ -388,6 +388,26 @@ describe('/api/users — field exposure and edit rights (#78 H3, M6)', () => {
     expect(admin?.name).not.toBe('Hijacked');
   });
 
+  it('lets a member save their profile with their own, unchanged role (Settings → Users sends it)', async () => {
+    const res = makeRes();
+    await handler(makeReq({
+      method: 'PUT', cookies: { token: member.token }, query: { id: member.userId }, body: { name: 'Me again', role: 'member' },
+    }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(200);
+    const row = await prisma.user.findUnique({ where: { id: member.userId }, select: { role: true } });
+    expect(row?.role).toBe('member');
+  });
+
+  it('refuses a member promoting themselves', async () => {
+    const res = makeRes();
+    await handler(makeReq({
+      method: 'PUT', cookies: { token: member.token }, query: { id: member.userId }, body: { role: 'admin' },
+    }) as NextApiRequest, res as unknown as NextApiResponse);
+    expect(res._status).toBe(403);
+    const row = await prisma.user.findUnique({ where: { id: member.userId }, select: { role: true } });
+    expect(row?.role).toBe('member');
+  });
+
   it("lets an admin edit another user's profile", async () => {
     const res = makeRes();
     await handler(makeReq({
