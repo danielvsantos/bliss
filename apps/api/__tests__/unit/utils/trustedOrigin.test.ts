@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-import { isTrustedOrigin, requireTrustedOrigin } from '../../../utils/trustedOrigin.js';
+import { isTrustedOrigin, isUntrustedCookieWrite, requireTrustedOrigin } from '../../../utils/trustedOrigin.js';
 
 const saved = { NODE_ENV: process.env.NODE_ENV, FRONTEND_URL: process.env.FRONTEND_URL };
 
@@ -56,5 +56,51 @@ describe('trustedOrigin (#156)', () => {
     expect(requireTrustedOrigin(req({ origin: 'https://evil.example' }), res)).toBe(false);
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'UNTRUSTED_ORIGIN' }));
+  });
+});
+
+describe('isUntrustedCookieWrite (#78 H2)', () => {
+  const FRONT = 'https://app.blissfinance.co';
+
+  function prod() {
+    process.env.NODE_ENV = 'production';
+    process.env.FRONTEND_URL = FRONT;
+  }
+
+  it('allows the trusted frontend Origin', () => {
+    prod();
+    expect(isUntrustedCookieWrite(req({ origin: FRONT }))).toBe(false);
+  });
+
+  it('refuses a foreign Origin (a cross-site form POST)', () => {
+    prod();
+    expect(isUntrustedCookieWrite(req({ origin: 'https://evil.example' }))).toBe(true);
+  });
+
+  it('refuses the opaque "null" Origin and a malformed one', () => {
+    prod();
+    expect(isUntrustedCookieWrite(req({ origin: 'null' }))).toBe(true);
+    expect(isUntrustedCookieWrite(req({ origin: 'not a url' }))).toBe(true);
+  });
+
+  it('refuses a foreign Origin even with a trusted Referer', () => {
+    prod();
+    expect(isUntrustedCookieWrite(req({ origin: 'https://evil.example', referer: `${FRONT}/x` }))).toBe(true);
+  });
+
+  it('falls back to the Referer when Origin is absent', () => {
+    prod();
+    expect(isUntrustedCookieWrite(req({ referer: `${FRONT}/transactions` }))).toBe(false);
+    expect(isUntrustedCookieWrite(req({ referer: 'https://evil.example/x' }))).toBe(true);
+  });
+
+  it('allows a request with neither header (a non-browser client)', () => {
+    prod();
+    expect(isUntrustedCookieWrite(req({}))).toBe(false);
+  });
+
+  it('does not trust the dev localhost origins in production', () => {
+    prod();
+    expect(isUntrustedCookieWrite(req({ origin: 'http://localhost:8080' }))).toBe(true);
   });
 });

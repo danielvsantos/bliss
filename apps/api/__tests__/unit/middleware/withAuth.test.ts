@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { StatusCodes } from 'http-status-codes';
 
 // Mock all external dependencies before importing the module under test
@@ -607,6 +607,47 @@ describe('withAuth() session lifecycle (#156)', () => {
     await withAuth(handler, { optional: true })(req, makeRes());
 
     expect(req.user).toBeNull();
+    expect(handler).toHaveBeenCalledOnce();
+  });
+});
+
+describe('withAuth() — CSRF guard on cookie writes (#78 H2)', () => {
+  const savedEnv = { NODE_ENV: process.env.NODE_ENV, FRONTEND_URL: process.env.FRONTEND_URL };
+
+  beforeEach(() => {
+    process.env.NODE_ENV = 'production';
+    process.env.FRONTEND_URL = 'https://app.blissfinance.co';
+  });
+
+  afterEach(() => {
+    process.env.NODE_ENV = savedEnv.NODE_ENV;
+    process.env.FRONTEND_URL = savedEnv.FRONTEND_URL;
+  });
+
+  it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('refuses a cross-site %s carried by the cookie', async (method) => {
+    const handler = vi.fn();
+    const res = makeRes();
+    await withAuth(handler)(makeReq({ method, cookies: { token: VALID_TOKEN }, headers: { origin: 'https://evil.example' } }), res);
+    expect(handler).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(StatusCodes.FORBIDDEN);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'UNTRUSTED_ORIGIN' }));
+  });
+
+  it('allows a cookie write from the trusted frontend', async () => {
+    const handler = vi.fn().mockResolvedValue(undefined);
+    await withAuth(handler)(makeReq({ method: 'POST', cookies: { token: VALID_TOKEN }, headers: { origin: 'https://app.blissfinance.co' } }), makeRes());
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it('allows a cross-site GET (reads are not state-changing)', async () => {
+    const handler = vi.fn().mockResolvedValue(undefined);
+    await withAuth(handler)(makeReq({ method: 'GET', cookies: { token: VALID_TOKEN }, headers: { origin: 'https://evil.example' } }), makeRes());
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it('does not apply to a bearer JWT (cannot be sent cross-site by a browser)', async () => {
+    const handler = vi.fn().mockResolvedValue(undefined);
+    await withAuth(handler)(makeReq({ method: 'POST', headers: { authorization: `Bearer ${VALID_TOKEN}`, origin: 'https://evil.example' } }), makeRes());
     expect(handler).toHaveBeenCalledOnce();
   });
 });

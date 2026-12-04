@@ -3,6 +3,7 @@ import prisma from '../prisma/prisma.js';
 import { StatusCodes } from 'http-status-codes';
 import { isRevoked } from './denylist.js';
 import { cors } from './cors.js';
+import { UNTRUSTED_ORIGIN, isUntrustedCookieWrite } from './trustedOrigin.js';
 import { requestIp, touchLastUsed, verifyApiKey } from './apiKeys.js';
 import {
   NOT_AVAILABLE_TO_INTEGRATIONS,
@@ -21,6 +22,8 @@ const TOKEN_ERROR_MESSAGES = {
 };
 
 const MCP_TOOL_HEADER = /^[a-z_]{1,64}$/;
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
  * One structured line per integration-token request (#84). IDs only — never
@@ -175,6 +178,14 @@ export function withAuth(handler, { optional = false, requireRole } = {}) {
 
     // Extract token — cookie first, then Authorization header
     let token = req.cookies?.token;
+
+    // CSRF (#78 H2): the session cookie is SameSite=None in cross-origin
+    // deployments, so the browser attaches it to a cross-site form POST too.
+    // A cookie-authenticated write must come from the trusted frontend. A
+    // bearer header cannot be forged cross-site and is not checked.
+    if (token && !SAFE_METHODS.has(String(req.method || 'GET').toUpperCase()) && isUntrustedCookieWrite(req)) {
+      return res.status(StatusCodes.FORBIDDEN).json({ error: 'Untrusted request origin', code: UNTRUSTED_ORIGIN });
+    }
 
     if (!token) {
       const authHeader = req.headers.authorization;
