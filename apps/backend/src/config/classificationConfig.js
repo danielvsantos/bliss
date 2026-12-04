@@ -11,7 +11,7 @@
  * ---------------------|-----------------|---------------
  * EXACT_MATCH          | Fixed constant  | always 1.00
  * VECTOR_MATCH         | Cosine sim.     | 0.70–1.00  (tenant-scoped)
- * VECTOR_MATCH_GLOBAL  | cosine × 0.92   | 0.64–0.92  (cross-tenant, discounted)
+ * VECTOR_MATCH_GLOBAL  | cosine × 0.92   | 0.64–0.92  (cross-tenant, discounted; never auto-promotes)
  * LLM                  | LLM-assigned    | 0.00–0.90  (hard-capped in classificationPromptHelpers)
  * LLM_UNKNOWN          | Fixed 0.0       | always 0.00 (model-declared ambiguous fallback)
  *
@@ -47,6 +47,22 @@ const EXACT_MATCH_CONFIDENCE = 1;
 /** Discount factor applied to GlobalEmbedding matches (cross-tenant data is less
  *  trustworthy than the tenant's own confirmed transactions). */
 const GLOBAL_VECTOR_DISCOUNT = 0.92;
+
+/** Sources that may suggest a category but never auto-promote / auto-confirm
+ *  it, whatever the confidence (#78 M2). GlobalEmbedding rows are written from
+ *  any tenant's corrections, so a cross-tenant match is a suggestion for the
+ *  user to review, never a decision taken on their behalf. */
+const NEVER_AUTO_PROMOTE_SOURCES = new Set(['VECTOR_MATCH_GLOBAL']);
+
+/**
+ * Whether a classification result may be promoted without review.
+ * @param {{ source?: string, confidence: number }} result
+ * @param {number} autoPromoteThreshold
+ */
+function isAutoPromotable(result, autoPromoteThreshold) {
+    if (!result || NEVER_AUTO_PROMOTE_SOURCES.has(result.source)) return false;
+    return result.confidence >= autoPromoteThreshold;
+}
 
 /** Output dimensionality for the Gemini embedding model.
  *  The model defaults to 3072-dim; we project down to 768 for storage efficiency. */
@@ -171,6 +187,8 @@ const SUBSCRIPTION_SERIES_MIN_SHARED_MONTHS = 2;
 module.exports = {
     EXACT_MATCH_CONFIDENCE,
     GLOBAL_VECTOR_DISCOUNT,
+    NEVER_AUTO_PROMOTE_SOURCES,
+    isAutoPromotable,
     EMBEDDING_DIMENSIONS,
     DEFAULT_PLAID_HISTORY_DAYS,
     DEFAULT_AUTO_PROMOTE_THRESHOLD,

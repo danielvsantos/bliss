@@ -13,6 +13,7 @@ const { trackWorker } = require('../utils/activityTracker');
 const { bankTxLabel } = require('@bliss/shared/bank-tx-label');
 const {
     DEFAULT_AUTO_PROMOTE_THRESHOLD,
+    isAutoPromotable,
     DEFAULT_REVIEW_THRESHOLD,
     TOP_N_SEEDS,
     PHASE2_CONCURRENCY,
@@ -122,9 +123,10 @@ async function processRowWithResult(plaidTx, result, ctx) {
     // Must run BEFORE auto-promote so sub-threshold and investment txs are also checked.
     if (await checkHashDuplicate(plaidTx, result, ctx)) return;
 
-    // Any source (EXACT_MATCH, VECTOR_MATCH, LLM) is eligible for auto-promote.
+    // EXACT_MATCH, VECTOR_MATCH and LLM are eligible for auto-promote;
+    // VECTOR_MATCH_GLOBAL never is (#78 M2, isAutoPromotable).
     // Investment transactions are NEVER auto-promoted — require user enrichment.
-    const shouldAutoPromote = !isInvestmentCategory && result.confidence >= autoPromoteThreshold;
+    const shouldAutoPromote = !isInvestmentCategory && isAutoPromotable(result, autoPromoteThreshold);
 
     if (shouldAutoPromote) {
         const localAccount = accountByPlaidAccountId.get(plaidTx.plaidAccountId) ?? null;
@@ -519,7 +521,7 @@ const startPlaidProcessorWorker = () => {
                     const shouldProcessImmediately =
                         !allowSeedHeld ||
                         result.source === 'EXACT_MATCH' ||
-                        result.confidence >= autoPromoteThreshold;
+                        isAutoPromotable(result, autoPromoteThreshold);
 
                     if (shouldProcessImmediately) {
                         for (const row of rows) {
