@@ -34,6 +34,7 @@ const {
   fetchHistoricalRate,
   getOrCreateCurrencyRate,
   getRatesForDateRange,
+  getAllStoredRates,
   resolveCurrencyProvider,
 } = require('../../../services/currencyService');
 
@@ -189,6 +190,30 @@ describe('getOrCreateCurrencyRate()', () => {
     expect(result).toBeNull();
     expect(rateCache['2025-01-15_USD_BRL']).toBeNull();
     expect(mockCurrencyRate.create).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// getAllStoredRates
+// ---------------------------------------------------------------------------
+describe('getAllStoredRates()', () => {
+  test('returns every stored rate of the pair, oldest first, without calling the provider', async () => {
+    mockCurrencyRate.findMany.mockResolvedValue([
+      { year: 2025, month: 12, day: 31, value: new Decimal('1.1') },
+      { year: 2026, month: 1, day: 2, value: new Decimal('1.2') },
+    ]);
+    const rates = await getAllStoredRates('EUR', 'USD');
+    expect(rates.map((r) => [r.date, r.value.toNumber()])).toEqual([['2025-12-31', 1.1], ['2026-01-02', 1.2]]);
+    expect(mockCurrencyRate.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { currencyFrom: 'EUR', currencyTo: 'USD' },
+      orderBy: [{ year: 'asc' }, { month: 'asc' }, { day: 'asc' }],
+    }));
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  test('throws on a database error instead of looking like "no rates"', async () => {
+    mockCurrencyRate.findMany.mockRejectedValue(new Error('db down'));
+    await expect(getAllStoredRates('EUR', 'USD')).rejects.toThrow('db down');
   });
 });
 

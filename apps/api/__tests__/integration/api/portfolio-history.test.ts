@@ -22,6 +22,7 @@ vi.mock('../../../utils/produceEvent.js', () => ({
 }));
 
 import historyHandler from '../../../pages/api/portfolio/history.js';
+import itemsHandler from '../../../pages/api/portfolio/items.js';
 import prisma from '../../../prisma/prisma.js';
 import { createIsolatedTenant, teardownTenant } from '../../helpers/tenant.js';
 import { ensureReferenceData } from '../../helpers/referenceData.js';
@@ -248,5 +249,50 @@ describe('GET /api/portfolio/history — event-day sampling (integration, #137)'
     expect(group(REBUY, 'Crypto')).toBe(800);
     // Starts on the first valuation, not a sample before it.
     expect(res._body.history[0].date).toBe('2025-06-01');
+  });
+});
+
+/** #191 — debts write value history like every other holding, as negatives. */
+describe('GET /api/portfolio/history — debts (integration, #191)', () => {
+  let tenantId: string;
+  let token: string;
+  const today = new Date().toISOString().slice(0, 10);
+
+  beforeAll(async () => {
+    ({ tenantId, token } = await createIsolatedTenant('history-debt'));
+    await prisma.tenant.update({ where: { id: tenantId }, data: { portfolioCurrency: 'USD' } });
+    const seed = async (type: string, group: string, processingHint: string, value: number) => {
+      const category = await prisma.category.create({ data: { tenantId, name: group, group, type, processingHint } });
+      const item = await prisma.portfolioItem.create({
+        data: {
+          tenantId, categoryId: category.id, symbol: `${group} ${SUFFIX}`, currency: 'USD', source: 'MANUAL', quantity: 1,
+          costBasis: Math.abs(value), costBasisInUSD: Math.abs(value), currentValue: value, currentValueInUSD: value,
+        },
+      });
+      await prisma.portfolioValueHistory.create({
+        data: { assetId: item.id, date: new Date(`${today}T00:00:00Z`), nativeValue: value, nativeCurrency: 'USD', valueInUSD: value, source: 'SYSTEM' },
+      });
+    };
+    await seed('Asset', 'Real Estate', 'MANUAL', 5000);
+    await seed('Debt', 'Personal Debt', 'SIMPLE_LIABILITY', -1300);
+  });
+
+  afterAll(async () => {
+    await teardownTenant(tenantId);
+  });
+
+  it('subtracts the debt from the day\'s total (AC10)', async () => {
+    const res = await get(bearer(token), { from: today, to: today, resolution: 'daily' });
+    expect(latest(res)).toBe(3700);
+    expect(res._body.history[0].Debt).toEqual({ total: -1300, groups: { 'Personal Debt': -1300 } });
+  });
+
+  it('matches the net worth of the current holdings (AC11)', async () => {
+    const history = await get(bearer(token), { from: today, to: today, resolution: 'daily' });
+    const items = makeRes();
+    await itemsHandler(makeReq(bearer(token)), items as unknown as NextApiResponse);
+    const current = items._body.items.reduce((sum: number, i: any) => sum + Number(i.usd.marketValue), 0);
+    expect(items._body.items).toHaveLength(2);
+    expect(current).toBe(latest(history));
   });
 });

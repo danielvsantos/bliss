@@ -44,13 +44,13 @@ jest.mock('../../../workers/portfolio-handlers/process-portfolio-changes', () =>
   jest.fn().mockResolvedValue({ success: true })
 );
 
-jest.mock('../../../workers/portfolio-handlers/simple-liability-processor', () =>
-  jest.fn().mockResolvedValue({ success: true })
-);
+jest.mock('../../../workers/portfolio-handlers/debt-processor', () => ({
+  processDebts: jest.fn().mockResolvedValue({ success: true, processed: 1, failed: 0 }),
+}));
 
-jest.mock('../../../workers/portfolio-handlers/amortizing-loan-processor', () =>
-  jest.fn().mockResolvedValue({ success: true })
-);
+jest.mock('../../../utils/singleFlightLock', () => ({
+  release: jest.fn().mockResolvedValue(undefined),
+}));
 
 jest.mock('../../../workers/portfolio-handlers/valuation/index.js', () =>
   jest.fn().mockResolvedValue({ success: true, snapshotsCreated: 5 })
@@ -69,8 +69,8 @@ const logger = require('../../../utils/logger');
 const processPortfolioChanges = require('../../../workers/portfolio-handlers/process-portfolio-changes');
 const { processCashHoldings } = require('../../../workers/portfolio-handlers/cash-processor');
 const generatePortfolioValuation = require('../../../workers/portfolio-handlers/valuation/index.js');
-const simpleLiabilityProcessor = require('../../../workers/portfolio-handlers/simple-liability-processor');
-const processAmortizingLoan = require('../../../workers/portfolio-handlers/amortizing-loan-processor');
+const { processDebts } = require('../../../workers/portfolio-handlers/debt-processor');
+const { release } = require('../../../utils/singleFlightLock');
 const { getPortfolioQueue } = require('../../../queues/portfolioQueue');
 
 // The processPortfolioJob is not exported, but startPortfolioWorker creates a Worker
@@ -80,6 +80,7 @@ const { startPortfolioWorker } = require('../../../workers/portfolioWorker');
 
 // Extract the processPortfolioJob function from the Worker constructor mock
 let processPortfolioJob;
+let onCompleted;
 
 describe('portfolioWorker — processPortfolioJob', () => {
   beforeAll(() => {
@@ -88,6 +89,7 @@ describe('portfolioWorker — processPortfolioJob', () => {
     const { Worker } = require('bullmq');
     const constructorCall = Worker.mock.calls[0];
     processPortfolioJob = constructorCall[1]; // second arg is the processor function
+    onCompleted = Worker.mock.results[0].value.on.mock.calls.find(([event]) => event === 'completed')[1];
   });
 
   beforeEach(() => {
@@ -232,32 +234,57 @@ describe('portfolioWorker — processPortfolioJob', () => {
     expect(generatePortfolioValuation).not.toHaveBeenCalled();
   });
 
-  it('routes process-simple-liability to liability processor', async () => {
-    const mockDebts = [{ id: 1, symbol: 'Loan', category: { processingHint: 'SIMPLE_LIABILITY' } }];
+  it.each([
+    ['process-simple-liability', 'SIMPLE_LIABILITY'],
+    ['process-amortizing-loan', 'AMORTIZING_LOAN'],
+  ])('routes %s to the debt processor with the tenant\'s %s items', async (name, processingHint) => {
+    const mockDebts = [{ id: 1, symbol: 'Loan', category: { processingHint } }];
     prisma.portfolioItem.findMany.mockResolvedValue(mockDebts);
 
-    const job = makeJob('process-simple-liability', { tenantId: 'tenant-1' });
-    await processPortfolioJob(job);
+    await processPortfolioJob(makeJob(name));
 
-    expect(simpleLiabilityProcessor).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ tenantId: 'tenant-1', debts: mockDebts }),
-      })
+    expect(prisma.portfolioItem.findMany).toHaveBeenCalledWith({
+      where: { tenantId: 'tenant-1', category: { processingHint } },
+      include: { category: true },
+    });
+    expect(processDebts).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ tenantId: 'tenant-1', debts: mockDebts }) })
     );
   });
 
-  it('routes process-amortizing-loan to amortizing loan processor', async () => {
-    const mockDebts = [{ id: 2, symbol: 'Mortgage', category: { processingHint: 'AMORTIZING_LOAN' } }];
-    prisma.portfolioItem.findMany.mockResolvedValue(mockDebts);
+  it('skips the debt processor when the tenant has no debts', async () => {
+    prisma.portfolioItem.findMany.mockResolvedValue([]);
+    expect(await processPortfolioJob(makeJob('process-simple-liability'))).toEqual({ success: true, processed: 0 });
+    expect(processDebts).not.toHaveBeenCalled();
+  });
 
-    const job = makeJob('process-amortizing-loan', { tenantId: 'tenant-1' });
-    await processPortfolioJob(job);
+  // #191: the valuation engine has no price for a debt and used to store 0.
+  it.each(['value-portfolio-items', 'recalculate-portfolio-items'])('%s splits debts from other assets', async (name) => {
+    const stock = { id: 1, category: { type: 'Investments', processingHint: 'API_STOCK' } };
+    const simple = { id: 2, category: { type: 'Debt', processingHint: 'SIMPLE_LIABILITY' } };
+    const loan = { id: 3, category: { type: 'Debt', processingHint: 'AMORTIZING_LOAN' } };
+    prisma.portfolioItem.findMany.mockResolvedValue([stock, simple, loan]);
 
-    expect(processAmortizingLoan).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ tenantId: 'tenant-1', debts: mockDebts }),
-      })
-    );
+    const result = await processPortfolioJob(makeJob(name, { portfolioItemIds: [1, 2, 3] }));
+
+    expect(generatePortfolioValuation).toHaveBeenCalledTimes(1);
+    expect(generatePortfolioValuation.mock.calls[0][0].data.assets).toEqual([stock]);
+    expect(processDebts).toHaveBeenCalledTimes(1);
+    expect(processDebts.mock.calls[0][0].data.debts).toEqual([simple, loan]);
+    expect(result).toEqual({ success: true, processed: 3 });
+  });
+
+  it('a single-asset rebuild of a debt never reaches valuation and releases its lock, even when the debt fails (AC5)', async () => {
+    prisma.portfolioItem.findMany.mockResolvedValue([{ id: 2, category: { type: 'Debt', processingHint: 'SIMPLE_LIABILITY' } }]);
+    processDebts.mockResolvedValueOnce({ success: false, processed: 0, failed: 1 });
+    const job = makeJob('value-portfolio-items', { portfolioItemIds: [2], _rebuildMeta: { rebuildType: 'single-asset' } });
+
+    const result = await processPortfolioJob(job);
+    expect(result.success).toBe(false);
+    expect(generatePortfolioValuation).not.toHaveBeenCalled();
+
+    await onCompleted(job, result);
+    expect(release).toHaveBeenCalledWith('rebuild-lock:tenant-1:single-asset');
   });
 
   it('throws errors up for BullMQ retry handling', async () => {

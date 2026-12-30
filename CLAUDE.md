@@ -107,10 +107,10 @@ Open http://localhost:8080. `./scripts/setup.sh` prompts for an LLM provider (Ge
 
 | Scope | Command | Framework | Notes |
 |-------|---------|-----------|-------|
-| All | `pnpm test` | -- | 4,732 tests |
-| API | `pnpm test:api` | Vitest (ESM) | 2,146 tests (unit + integration) |
-| Backend | `pnpm test:backend` | Jest (CJS) | 1,387 tests (unit + integration) |
-| Frontend | `pnpm test:web` | Vitest + RTL | 1,199 tests |
+| All | `pnpm test` | -- | 6,207 tests |
+| API | `pnpm test:api` | Vitest (ESM) | 2,814 tests (unit + integration) |
+| Backend | `pnpm test:backend` | Jest (CJS) | 1,670 tests (unit + integration) |
+| Frontend | `pnpm test:web` | Vitest + RTL | 1,723 tests |
 
 Coverage thresholds: 70% lines, 70% functions, 60% branches.
 
@@ -187,6 +187,7 @@ Key patterns:
 - USD is the intermediary currency for all cross-rate conversions
 - FIFO with historical FX rates: each buy lot records the buy-date rate
 - Price fetching uses a 4-stage waterfall: memory cache -> live API -> 7-day DB lookback -> manual value fallback
+- Debts (`SIMPLE_LIABILITY`, `AMORTIZING_LOAN`) are never valued by the valuation engine. `debt-processor.js` is the only writer of their balance, holdings and history (negative values); any job that takes item ids must route through `valueItems()` in `portfolioWorker.js` (#191)
 
 **Nightly revaluation:** A `revalue-all-tenants` BullMQ cron runs at 4 AM UTC (after securityMaster refreshes prices at 3 AM). It enqueues per-tenant `value-all-assets`, `process-simple-liability`, and `process-amortizing-loan` jobs. `process-cash-holdings` is intentionally excluded — it would cascade into a full analytics rebuild via `CASH_HOLDINGS_PROCESSED`, and `value-all-assets` already handles cash via forward-fill. This prevents history gaps when no transactions occur for days. Full `value-all-assets` runs are deduplicated per tenant via BullMQ `deduplication` (`fullValuationDedupOpts()` in `queues/portfolioQueue.js`). Concurrent full valuations of the same tenant race each other's delete/rebuild, so any new enqueue site must use it. Don't use a fixed `jobId`: completed jobs are retained for 24h. Admin `_rebuildMeta` rebuilds are exempt. The `GET /api/portfolio/history` endpoint also has an on-access staleness check that fires a `PORTFOLIO_STALE_REVALUATION` event as a fallback for self-hosters.
 

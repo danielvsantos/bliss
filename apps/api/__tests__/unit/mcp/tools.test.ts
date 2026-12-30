@@ -607,6 +607,16 @@ describe('portfolio tools', () => {
     expect(result.items[0]).toMatchObject({ assetId: 1, marketValue: { value: 1000, currency: 'EUR' }, marketValueDisplay: { value: 1000, currency: 'EUR' }, unrealizedPnLPercent: 25 });
   });
 
+  it('get_portfolio_holdings reports a debt without P&L, as the API returns it (#191)', async () => {
+    const { result } = await run('get_portfolio_holdings', {}, {
+      'GET /api/portfolio/items': {
+        portfolioCurrency: 'USD',
+        items: [{ id: 5, symbol: 'Family Loan', currency: 'USD', quantity: '1', category: { name: 'Family Loan', group: 'Personal Debt', type: 'Debt' }, native: { marketValue: '-800', costBasis: '1000', unrealizedPnL: '0', unrealizedPnLPercent: '0', realizedPnL: '0' }, usd: { marketValue: '-800' }, incomeTerms: null, debtTerms: null }],
+      },
+    });
+    expect(result.items[0]).toMatchObject({ marketValue: { value: -800, currency: 'USD' }, unrealizedPnL: { value: 0, currency: 'USD' }, unrealizedPnLPercent: 0 });
+  });
+
   it('get_portfolio_holdings attention and snapshots views', async () => {
     const att = await run('get_portfolio_holdings', { view: 'attention', status: 'stale' }, {
       'GET /api/portfolio/assets': { portfolioCurrency: 'USD', items: [{ id: 3, symbol: 'Flat', currentValueInDisplay: 5, needsAttention: true }], totals: { count: 1, attention: 1 }, nextCursor: null },

@@ -48,7 +48,7 @@ const recalculatePortfolioItem = async (job) => {
         logger.info(`Recalculated state for Investment item: ${portfolioItemId}.`, { newState });
     } else if (portfolioItem.category.type === 'Debt') {
         // For Debt items, we do not perform a state recalculation here.
-        // That is the responsibility of the specialized debt processors (e.g., amortizing-loan-processor)
+        // That is the responsibility of the debt processor (debt-processor.js)
         // which are triggered by other events. This worker's job is simply to acknowledge the update.
         logger.info(`Skipping state recalculation for Debt item ${portfolioItemId}. Specialized processors are responsible for this asset type.`);
     }

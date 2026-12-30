@@ -5,6 +5,7 @@ const { createPriceFinder } = require('./price-fetcher');
 const { createIncrementalHoldingsCalculator } = require('./holdings-calculator');
 const { getOrCreateCurrencyRate, getRatesForDateRange } = require('../../../services/currencyService');
 const { calculateTotalInvested } = require('../../../utils/portfolioItemStateCalculator');
+const { isDebtItem } = require('../../../utils/debtSchedule');
 
 
 // Prisma Accelerate enforces a 10-second execution timeout per query (P6004).
@@ -68,6 +69,17 @@ const generatePortfolioValuation = async (job) => {
         });
     }
     
+    // Safety net (#191): a debt has no price, so valuing it here would delete its
+    // history and store 0. Callers route debts to `debt-processor.js`.
+    const misrouted = (assets || []).filter(isDebtItem);
+    if (misrouted.length > 0) {
+        logger.error(`[Valuation] Ignoring ${misrouted.length} debt item(s) sent to the valuation engine.`, {
+            tenantId,
+            assetIds: misrouted.map((a) => a.id),
+        });
+        assets = assets.filter((a) => !isDebtItem(a));
+    }
+
     if (!assets || assets.length === 0) {
         logger.info(`--- No assets found to value for tenant ${tenantId}. Skipping valuation. ---`);
         return { success: true, snapshotsCreated: 0 };

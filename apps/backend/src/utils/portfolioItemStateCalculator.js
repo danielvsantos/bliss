@@ -119,26 +119,9 @@ function calculateInvestmentState(transactions) {
 }
 
 /**
- * Calculates the final state for a debt item.
- * @param {Array<object>} transactions - The transactions for the debt item.
- * @returns {{costBasis: Decimal, realizedPnL: Decimal}} The final calculated state.
- */
-function calculateDebtState(transactions) {
-    // For debt, cost basis is simply the current balance.
-    const balance = transactions.reduce((sum, tx) => {
-        const valueChange = new Decimal(tx.debit || 0).minus(new Decimal(tx.credit || 0));
-        return sum.plus(valueChange);
-    }, new Decimal(0));
-
-    return {
-        costBasis: balance,
-        realizedPnL: new Decimal(0) // Debt does not have realized PnL.
-    };
-}
-
-/**
  * A comprehensive, centralized function to calculate the complete initial state 
- * of a portfolio item from its transactions, including all USD conversions.
+ * of an investment item from its transactions, including all USD conversions.
+ * Returns {} for other types: debts are written only by `debt-processor.js`.
  *
  * @param {Array<object>} transactions - The transactions for the portfolio item, sorted by date.
  * @param {Map<string, Decimal>=} currencyRateCache - Optional pre-fetched cache of currency rates.
@@ -297,33 +280,6 @@ const calculatePortfolioItemState = async (transactions, currencyRateCache = new
         state.realizedPnLInUSD = realizedPnLInUSD;
         state.costBasisInUSD = lotsUSD.reduce((sum, lot) => sum.plus(lot.quantity.times(lot.price).times(lot.rate)), new Decimal(0));
 
-
-    } else if (itemType === 'Debt') {
-        const originationTx = convertedTransactions.find(tx => tx.credit && new Decimal(tx.credit).gt(0));
-        const initialBalance = originationTx ? new Decimal(originationTx.credit) : new Decimal(0);
-
-        const totalPaid = convertedTransactions
-            .filter(tx => tx.debit && new Decimal(tx.debit).gt(0))
-            .reduce((sum, tx) => sum.plus(tx.debit), new Decimal(0));
-        
-        const finalBalance = initialBalance.minus(totalPaid);
-        
-        state.costBasis = initialBalance;
-        state.currentValue = finalBalance.negated();
-        state.realizedPnL = new Decimal(0);
-        state.quantity = 1;
-
-        // Calculate USD equivalents
-        const originationRate = originationTx ? getRate(originationTx.transaction_date) : new Decimal(1);
-        state.costBasisInUSD = initialBalance.times(originationRate);
-        
-        let finalBalanceInUSD = state.costBasisInUSD;
-        convertedTransactions.filter(tx => tx.debit && new Decimal(tx.debit).gt(0)).forEach(tx => {
-            const rate = getRate(tx.transaction_date);
-            finalBalanceInUSD = finalBalanceInUSD.minus(new Decimal(tx.debit).times(rate));
-        });
-
-        state.currentValueInUSD = finalBalanceInUSD.negated();
     }
 
     return state;
@@ -332,7 +288,6 @@ const calculatePortfolioItemState = async (transactions, currencyRateCache = new
 
 module.exports = { 
     calculateInvestmentState,
-    calculateDebtState,
     calculateTotalInvested,
     calculatePortfolioItemState,
 }; 

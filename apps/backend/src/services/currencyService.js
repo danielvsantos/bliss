@@ -236,10 +236,32 @@ async function getRatesForDateRange(startDate, endDate, currencyFrom, currencyTo
     }
 }
 
+/**
+ * Every stored rate of a pair, oldest first. Read-only: never calls the FX
+ * provider. Unlike `getRatesForDateRange()` it has no date bounds, so a caller
+ * can fall back to the nearest earlier rate, and a database error throws
+ * instead of looking like "no rates".
+ * @param {string} currencyFrom - The source currency code.
+ * @param {string} currencyTo - The target currency code.
+ * @returns {Promise<Array<{date: string, value: Decimal}>>} `date` is 'YYYY-MM-DD'.
+ */
+async function getAllStoredRates(currencyFrom, currencyTo) {
+    const rates = await prisma.currencyRate.findMany({
+        where: { currencyFrom, currencyTo },
+        select: { year: true, month: true, day: true, value: true },
+        orderBy: [{ year: 'asc' }, { month: 'asc' }, { day: 'asc' }],
+    });
+    return rates.map(({ year, month, day, value }) => ({
+        date: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+        value,
+    }));
+}
+
 module.exports = {
     getOrCreateCurrencyRate,
     fetchHistoricalRate,
     getRatesForDateRange,
+    getAllStoredRates,
     // Exported for test isolation / observability — not used by insightService.
     resolveCurrencyProvider,
     SUPPORTED_CURRENCY_PROVIDERS,

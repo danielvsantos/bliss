@@ -35,8 +35,10 @@ components:
           type: number
         unrealizedPnL:
           type: number
+          description: Market value minus cost basis. Always 0 for debts.
         unrealizedPnLPercent:
           type: number
+          description: Unrealized P&L as a percentage of cost basis. Always 0 for debts.
         realizedPnL:
           type: number
         totalInvested:
