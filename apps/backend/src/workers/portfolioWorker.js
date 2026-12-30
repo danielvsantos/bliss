@@ -10,12 +10,42 @@ const { createHeartbeat } = require('../utils/jobHeartbeat');
 const { maybeReleaseRebuildLock } = require('../utils/rebuildLock');
 
 const processPortfolioChanges = require('./portfolio-handlers/process-portfolio-changes');
-const simpleLiabilityProcessor = require('./portfolio-handlers/simple-liability-processor');
-const processAmortizingLoan = require('./portfolio-handlers/amortizing-loan-processor');
+const { processDebts } = require('./portfolio-handlers/debt-processor');
 const generatePortfolioValuation = require('./portfolio-handlers/valuation/index.js');
 const { processCashHoldings } = require('./portfolio-handlers/cash-processor');
 const { withTwelveDataPriority } = require('../utils/twelveDataContext');
 const { PRIORITIES } = require('../config/twelveDataCredits');
+const { DEBT_KINDS, isDebtItem } = require('../utils/debtSchedule');
+
+/**
+ * Values a mixed list of portfolio items (with their `category`): debts go to
+ * the debt processor, everything else to the valuation engine. Every job that
+ * receives item ids must use this — the valuation engine has no price for a
+ * debt and must never see one (#191).
+ */
+const valueItems = async (job, items) => {
+    const debts = items.filter(isDebtItem);
+    const assets = items.filter((item) => !isDebtItem(item));
+    const results = await Promise.all([
+        assets.length > 0 && generatePortfolioValuation({ ...job, data: { ...job.data, assets } }),
+        debts.length > 0 && processDebts({ ...job, data: { ...job.data, debts } }),
+    ]);
+    return { success: results.every((r) => !r || r.success !== false), processed: items.length };
+};
+
+/** Recalculates all of a tenant's debts of one kind. */
+const processDebtsOfKind = async (job, kind) => {
+    const { tenantId } = job.data;
+    const debts = await prisma.portfolioItem.findMany({
+        where: { tenantId, category: { processingHint: kind } },
+        include: { category: true },
+    });
+    if (debts.length === 0) {
+        logger.info(`[PortfolioWorker] No ${kind} debts found for tenant ${tenantId}. Skipping job.`);
+        return { success: true, processed: 0 };
+    }
+    return await processDebts({ ...job, data: { ...job.data, debts } });
+};
 
 const processPortfolioJob = async (job, token) => {
     const { name, data } = job;
@@ -60,47 +90,10 @@ const processPortfolioJob = async (job, token) => {
                 };
                 return await processCashHoldings(tenantId, enrichedScope);
             }
-            /*
-            case 'recalculate-portfolio-item':
-                await recalculatePortfolioItem(job);
-                const item = await prisma.portfolioItem.findUnique({ 
-                    where: { id: data.portfolioItemId }, 
-                    include: { category: true, debtTerms: true } 
-                });
-                if (!item) return;
-
-                const jobData = { ...data, tenantId: item.tenantId, debts: [item] };
-
-                if (item.category?.type === 'Investments') {
-                    // Assuming investments might need a similar fix if they are recalculated individually
-                    return await generatePortfolioValuation({ ...job, data: { ...data, tenantId: item.tenantId, assets: [item] } });
-                } else if (item.category?.processingHint === 'SIMPLE_LIABILITY') {
-                    return await simpleLiabilityProcessor({ ...job, data: jobData });
-                } else if (item.category?.processingHint === 'AMORTIZING_LOAN') {
-                    return await processAmortizingLoan({ ...job, data: jobData });
-                }
-                return;
-            */
-            case 'process-simple-liability': {
-                const debts = await prisma.portfolioItem.findMany({
-                    where: { tenantId: data.tenantId, category: { processingHint: 'SIMPLE_LIABILITY' } }
-                });
-                if (debts.length === 0) {
-                    logger.info(`[PortfolioWorker] No simple liabilities found for tenant ${data.tenantId}. Skipping job.`);
-                    return { success: true, processed: 0 };
-                }
-                return await simpleLiabilityProcessor({ ...job, data: { ...data, debts } });
-            }
-            case 'process-amortizing-loan': {
-                const debts = await prisma.portfolioItem.findMany({
-                    where: { tenantId: data.tenantId, category: { processingHint: 'AMORTIZING_LOAN' } }
-                });
-                if (debts.length === 0) {
-                    logger.info(`[PortfolioWorker] No amortizing loans found for tenant ${data.tenantId}. Skipping job.`);
-                    return { success: true, processed: 0 };
-                }
-                return await processAmortizingLoan({ ...job, data: { ...data, debts } });
-            }
+            case 'process-simple-liability':
+                return await processDebtsOfKind(job, DEBT_KINDS.SIMPLE_LIABILITY);
+            case 'process-amortizing-loan':
+                return await processDebtsOfKind(job, DEBT_KINDS.AMORTIZING_LOAN);
             case 'value-portfolio-items': {
                 const { tenantId, portfolioItemIds } = data;
                 if (!portfolioItemIds || portfolioItemIds.length === 0) {
@@ -115,7 +108,7 @@ const processPortfolioJob = async (job, token) => {
                     logger.info(`[PortfolioWorker] No assets found for provided IDs in value-portfolio-items job. Skipping.`);
                     return { success: true, processed: 0 };
                 }
-                return await generatePortfolioValuation({ ...job, data: { ...data, assets } });
+                return await valueItems(job, assets);
             }
             case 'value-all-assets':
             case 'generate-portfolio-valuation': {
@@ -140,34 +133,9 @@ const processPortfolioJob = async (job, token) => {
                 
                 const items = await prisma.portfolioItem.findMany({
                     where: { id: { in: portfolioItemIds }, tenantId },
-                    include: { category: true, debtTerms: true }
+                    include: { category: true }
                 });
-
-                // Group items by their processing type
-                const itemsByType = items.reduce((acc, item) => {
-                    let type = 'investments'; // default
-                    if (item.category?.processingHint === 'SIMPLE_LIABILITY') type = 'simpleLiabilities';
-                    else if (item.category?.processingHint === 'AMORTIZING_LOAN') type = 'amortizingLoans';
-                    
-                    if (!acc[type]) acc[type] = [];
-                    acc[type].push(item);
-                    return acc;
-                }, {});
-
-                // Dispatch batches to the correct processors
-                const processingPromises = [];
-                if (itemsByType.investments?.length > 0) {
-                    processingPromises.push(generatePortfolioValuation({ ...job, data: { tenantId, assets: itemsByType.investments } }));
-                }
-                if (itemsByType.simpleLiabilities?.length > 0) {
-                    processingPromises.push(simpleLiabilityProcessor({ ...job, data: { tenantId, debts: itemsByType.simpleLiabilities } }));
-                }
-                if (itemsByType.amortizingLoans?.length > 0) {
-                    processingPromises.push(processAmortizingLoan({ ...job, data: { tenantId, debts: itemsByType.amortizingLoans } }));
-                }
-
-                await Promise.all(processingPromises);
-                return { success: true, processed: items.length };
+                return await valueItems(job, items);
             }
             case 'revalue-all-tenants': {
                 const startTime = Date.now();

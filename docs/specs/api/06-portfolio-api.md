@@ -30,6 +30,8 @@ This endpoint fetches all `PortfolioItem` records for the user and enriches them
 
 The API performs a final set of calculations to derive unrealized P&L and then restructures the data for the frontend.
 
+**Debts have no investment P&L (#191)**: for items of category type `Debt`, `unrealizedPnL` and `unrealizedPnLPercent` are `0` in the `native`, `usd` and `portfolio` blocks. A debt has a positive cost basis (the amount borrowed) and a negative market value, so the investment formula would report −200% for an untouched debt. The MCP `get_portfolio_holdings` tool copies these fields.
+
 **MANUAL-source skip**: When `asset.source === 'MANUAL'` (e.g., manually-tracked funds without real tickers), live price fetching is skipped entirely. The stored `currentValue` from the valuation worker is used as-is.
 
 **Within-request live-price deduplication**: Per-account portfolio items mean the same ticker (e.g. `AAPL`) can appear in multiple rows — one per brokerage account. Without deduplication each row would fire its own request to the backend pricing endpoint, wasting TwelveData API credits and slowing the response. Before the enrichment loop, the endpoint performs a single **prefetch phase**:
@@ -191,6 +193,8 @@ This keeps Prisma query row counts bounded regardless of portfolio size.
 ### 6.4.4. Response Format
 
 The endpoint returns a wrapped object: `{ portfolioCurrency: string, resolution: string, history: AggregatedPortfolioHistory[] }`. The `resolution` field indicates the effective resolution used (e.g., `'daily'`, `'weekly'`, `'monthly'`). Each history entry includes `totalUSD` and optional `totalPortfolioCurrency` (when `portfolioCurrency !== 'USD'`).
+
+Debts are included as **negative** values in the `Debt` block and in the totals, with one value per day from the first borrowing (or loan start date) to today, so a day's total is net worth (#191). Filter with `type` to leave them out.
 
 ---
 

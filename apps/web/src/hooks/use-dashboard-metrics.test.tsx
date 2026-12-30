@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { api } from '@/lib/api';
 import React from 'react';
 import { useDashboardMetrics } from './use-dashboard-metrics';
+import { netWorthFromEntry } from '@/lib/net-worth';
 import * as UsePortfolio from './use-portfolio-items';
 import * as FinancialLib from '@/lib/financial-summary';
 import { mockQueryResult } from '@/test/mock-helpers';
@@ -69,6 +70,13 @@ describe('useDashboardMetrics', () => {
 
     // net worth: 500,000 asset + 25,000 cash (#144) - 300,000 debt = 225,000
     expect(result.current.data.netWorth).toBe(225000);
+    // The same holdings as a history day give the same net worth (#191, AC11).
+    expect(netWorthFromEntry({
+      date: '2023-12-31',
+      totalUSD: 225000,
+      Asset: { total: 525000, groups: { 'Real Estate': 500000, Cash: 25000 } },
+      Debt: { total: -300000, groups: { 'Real Estate Loan': -300000 } },
+    })).toBe(result.current.data.netWorth);
 
     // Financial metrics:
     // netIncome = 10000

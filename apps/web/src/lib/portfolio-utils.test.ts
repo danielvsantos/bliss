@@ -194,6 +194,16 @@ describe('buildPortfolioChartSeries', () => {
     expect(chartData.map((e) => e.Crypto)).toEqual([200, 0, 0, 150]);
   });
 
+  it('draws a stored (negative) debt below zero and lowers Net Worth (#191)', () => {
+    const { chartData } = buildPortfolioChartSeries([
+      row('2026-01-01', { Stocks: 5000 }),
+      row('2026-01-02', { Stocks: 5000 }, { 'Personal Debt': -1300 }),
+    ], { showDebt: true });
+
+    expect(chartData.map((e) => e['Personal Debt'])).toEqual([0, -1300]);
+    expect(chartData.map((e) => e['Net Worth'])).toEqual([5000, 3700]);
+  });
+
   it('keeps Cash as a group (#144) and negates debt when showDebt', () => {
     const { chartData, allGroups, debtGroups } = buildPortfolioChartSeries([
       {

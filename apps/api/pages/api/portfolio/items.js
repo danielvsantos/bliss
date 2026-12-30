@@ -160,6 +160,14 @@ export default withAuth(async function handler(req, res) {
       assetsFromDb.map(async (asset) => {
         const quantity = new Decimal(asset.quantity || 0);
         const hint = asset.category?.processingHint;
+        // Borrowing is not a loss: a debt has a positive cost basis and a negative
+        // value, so the investment formula would report -200% (#191).
+        const isDebt = asset.category?.type === 'Debt';
+        const unrealizedPnL = (marketValue, costBasis) => {
+          const amount = isDebt ? new Decimal(0) : marketValue.minus(costBasis);
+          const percent = isDebt || costBasis.isZero() ? new Decimal(0) : amount.dividedBy(costBasis).times(100);
+          return { unrealizedPnL: amount, unrealizedPnLPercent: percent };
+        };
 
         // Start with the pre-calculated values from the database
         let marketValueNative = new Decimal(asset.currentValue || 0);
@@ -199,12 +207,7 @@ export default withAuth(async function handler(req, res) {
         }
 
         const costBasisNative = new Decimal(asset.costBasis || 0);
-        const unrealizedPnLNative = marketValueNative.minus(costBasisNative);
-        const unrealizedPnLPercentNative = costBasisNative.isZero() ? new Decimal(0) : unrealizedPnLNative.dividedBy(costBasisNative).times(100);
-
         const costBasisUSD = new Decimal(asset.costBasisInUSD || 0);
-        const unrealizedPnLUSD = marketValueUSD.minus(costBasisUSD);
-        const unrealizedPnLPercentUSD = costBasisUSD.isZero() ? new Decimal(0) : unrealizedPnLUSD.dividedBy(costBasisUSD).times(100);
 
         // Portfolio currency block — convert from USD to tenant's portfolio currency
         let portfolioBlock = null;
@@ -215,14 +218,10 @@ export default withAuth(async function handler(req, res) {
           const totalInvestedPC = await convertCurrency(new Decimal(asset.totalInvestedInUSD || 0), 'USD', portfolioCurrency);
 
           if (costBasisPC && marketValuePC) {
-            const unrealizedPnLPC = marketValuePC.minus(costBasisPC);
-            const unrealizedPnLPercentPC = costBasisPC.isZero() ? new Decimal(0) : unrealizedPnLPC.dividedBy(costBasisPC).times(100);
-
             portfolioBlock = {
               costBasis: costBasisPC,
               marketValue: marketValuePC,
-              unrealizedPnL: unrealizedPnLPC,
-              unrealizedPnLPercent: unrealizedPnLPercentPC,
+              ...unrealizedPnL(marketValuePC, costBasisPC),
               realizedPnL: realizedPnLPC || new Decimal(0),
               totalInvested: totalInvestedPC || new Decimal(0),
             };
@@ -248,16 +247,14 @@ export default withAuth(async function handler(req, res) {
           native: {
             costBasis: costBasisNative,
             marketValue: marketValueNative,
-            unrealizedPnL: unrealizedPnLNative,
-            unrealizedPnLPercent: unrealizedPnLPercentNative,
+            ...unrealizedPnL(marketValueNative, costBasisNative),
             realizedPnL: new Decimal(asset.realizedPnL || 0),
             totalInvested: new Decimal(asset.totalInvested || 0),
           },
           usd: {
             costBasis: costBasisUSD,
             marketValue: marketValueUSD,
-            unrealizedPnL: unrealizedPnLUSD,
-            unrealizedPnLPercent: unrealizedPnLPercentUSD,
+            ...unrealizedPnL(marketValueUSD, costBasisUSD),
             realizedPnL: new Decimal(asset.realizedPnLInUSD || 0),
             totalInvested: new Decimal(asset.totalInvestedInUSD || 0),
           },

@@ -228,8 +228,7 @@ portfolioWorker
   -> income-terms-preserver.js       # Moves/detaches IncomeTerms before the rebuild prune (#77)
   -> recalculate-portfolio-item.js   # Re-derive lots/PnL for a single portfolio item
   -> cash-processor.js               # Transaction-date-only cash holdings
-  -> simple-liability-processor.js   # Simple debt tracking
-  -> amortizing-loan-processor.js    # Amortizing loan tracking
+  -> debt-processor.js               # Only writer of debt balances + history, both kinds (#191)
   -> asset-aggregator.js             # Aggregates asset-level summaries
   -> valuation/
       -> index.js                    # Orchestrator: fetch-once, process-in-memory

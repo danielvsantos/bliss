@@ -8,6 +8,8 @@ const { decrypt } = require('../../utils/encryption');
 const { calculatePortfolioItemState } = require('../../utils/portfolioItemStateCalculator.js');
 const { getRatesForDateRange } = require('../../services/currencyService.js');
 const { pruneItemsPreservingTerms } = require('./income-terms-preserver');
+const { processDebts } = require('./debt-processor');
+const { isDebtItem } = require('../../utils/debtSchedule');
 
 // Categories whose new holdings need SecurityMaster data (stocks & ETFs).
 // `refresh-tenant-securities` is enqueued for them via PORTFOLIO_CHANGES_PROCESSED.
@@ -110,7 +112,7 @@ const isClearReplacement = (oldItem, replacement) =>
  * line with its remaining history. Without this, re-keying the last transaction
  * of an item left an empty "ghost" holding still carrying its last market value.
  *
- * - Transactions remain → recalculate its Investment state.
+ * - Transactions remain → recalculate its Investment state or its debt balance.
  * - Empty, with a clear replacement → prune it like a full rebuild does; income
  *   & debt terms, the asset class override and user-entered manual values move
  *   to the replacement (see `income-terms-preserver.js`).
@@ -135,6 +137,8 @@ const reconcilePreviousItem = async (tenantId, itemId, replacement, { pruneEmpty
         if (previousItem.category?.type === 'Investments') {
             const newState = await calculatePortfolioItemState(previousItem.transactions);
             await prisma.portfolioItem.update({ where: { id: itemId }, data: newState });
+        } else if (isDebtItem(previousItem)) {
+            await processDebts({ data: { tenantId, debts: [previousItem] } });
         }
         // The auto-seeded weighted-average prices still include the buy that just
         // left, and MANUAL valuation prices every unit with them. Re-seed from the
@@ -296,15 +300,19 @@ const handleScopedUpdate = async (tenantId, transactionId, _rebuildMeta, previou
         // Re-fetch the item with its full transaction history to ensure correct state calculation.
         const itemWithFullHistory = await prisma.portfolioItem.findUnique({
             where: { id: portfolioItem.id },
-            include: { transactions: { orderBy: { transaction_date: 'asc' }, include: { category: true } } },
+            include: { transactions: { orderBy: { transaction_date: 'asc' }, include: { category: true } }, category: true },
         });
 
         // Recalculate and update the state based on the full history.
-        const newState = await calculatePortfolioItemState(itemWithFullHistory.transactions);
-        await prisma.portfolioItem.update({
-            where: { id: portfolioItem.id },
-            data: newState,
-        });
+        if (isDebtItem(itemWithFullHistory)) {
+            await processDebts({ data: { tenantId, debts: [itemWithFullHistory] } });
+        } else {
+            const newState = await calculatePortfolioItemState(itemWithFullHistory.transactions);
+            await prisma.portfolioItem.update({
+                where: { id: portfolioItem.id },
+                data: newState,
+            });
+        }
 
         // Seed ManualAssetValue for MANUAL-source items (new or existing) on buy transactions.
         // Uses the full transaction history to calculate correct running weighted averages.
@@ -773,6 +781,21 @@ const handleFullRebuild = async (tenantId, institutionId, accountIds, dateScopes
     if (transactionUpdates.length > 0) {
         await prisma.$transaction(transactionUpdates);
         logger.info(`[Sync] Bulk linked/updated ${transactionUpdates.length} transactions.`);
+    }
+
+    // --- Step 5c: Value newly created debts ---
+    // Their balance comes from the linked transactions, so this runs after
+    // linking. Without it they would show 0 until the debt jobs run.
+    const newDebtIds = portfolioItemsToCreate
+        .filter((d) => isDebtItem({ category: d }))
+        .map((d) => allItemsMap.get(`${d.symbol}::${d.accountId}`)?.id)
+        .filter(Boolean);
+    if (newDebtIds.length > 0) {
+        const debts = await prisma.portfolioItem.findMany({
+            where: { tenantId, id: { in: newDebtIds } },
+            include: { category: true },
+        });
+        await processDebts({ data: { tenantId, debts }, heartbeat });
     }
 
     // --- Step 6: Prune any orphan items that are no longer active ---

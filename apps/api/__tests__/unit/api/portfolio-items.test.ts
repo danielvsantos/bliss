@@ -68,6 +68,7 @@ vi.mock('../../../prisma/prisma.js', () => ({
 
 import handler from '../../../pages/api/portfolio/items.js';
 import { calculateAssetCurrentValue } from '../../../services/valuation.service.js';
+import { convertCurrency } from '../../../utils/currencyConversion.js';
 
 // ---------------------------------------------------------------------------
 // req / res factories
@@ -269,5 +270,47 @@ describe('GET /api/portfolio/items', () => {
 
     expect(res._status).toBe(200);
     expect(calculateAssetCurrentValue).not.toHaveBeenCalled();
+  });
+
+  // #191 — a debt's cost basis is positive and its value negative.
+  describe('debts have no investment P&L (AC15, AC18)', () => {
+    const debt = (overrides = {}) => makeDbAsset({
+      symbol: 'Family Loan', source: 'MANUAL', currency: 'EUR', assetCurrency: null, exchange: null,
+      quantity: new Decimal(1), costBasis: new Decimal(1500), currentValue: new Decimal(-1300),
+      costBasisInUSD: new Decimal(1650), currentValueInUSD: new Decimal(-1430), totalInvested: new Decimal(0), totalInvestedInUSD: new Decimal(0),
+      category: { name: 'Family Loan', group: 'Personal Debt', type: 'Debt', icon: null, processingHint: 'SIMPLE_LIABILITY' },
+      ...overrides,
+    });
+    const load = async (asset: any) => {
+      mockPrisma.tenant.findUnique.mockResolvedValue({ portfolioCurrency: 'EUR' });
+      mockPrisma.portfolioItem.findMany.mockResolvedValue([asset]);
+      vi.mocked(convertCurrency).mockImplementation(async (value: any) => value.dividedBy('1.1'));
+      const res = makeRes();
+      await handler(makeReq(), res as unknown as NextApiResponse);
+      vi.mocked(convertCurrency).mockReset().mockResolvedValue(null);
+      return res._body.items[0];
+    };
+
+    it('returns 0 and 0% in the native, USD and portfolio blocks', async () => {
+      const item = await load(debt());
+      for (const block of [item.native, item.usd, item.portfolio]) {
+        expect(Number(block.unrealizedPnL)).toBe(0);
+        expect(Number(block.unrealizedPnLPercent)).toBe(0);
+      }
+      expect(Number(item.native.marketValue)).toBe(-1300);
+      expect(Number(item.native.costBasis)).toBe(1500);
+    });
+
+    it('shows a EUR debt in a EUR tenant at its EUR balance', async () => {
+      const item = await load(debt());
+      expect(Math.abs(Number(item.portfolio.marketValue) - Number(item.native.marketValue))).toBeLessThanOrEqual(0.01);
+    });
+
+    it('still computes P&L for investments', async () => {
+      const item = await load(makeDbAsset({ source: 'MANUAL' }));
+      expect(Number(item.native.unrealizedPnL)).toBe(200);
+      expect(Number(item.usd.unrealizedPnLPercent)).toBeCloseTo(13.33, 2);
+      expect(Number(item.portfolio.unrealizedPnL)).toBeCloseTo(181.82, 2);
+    });
   });
 });

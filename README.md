@@ -308,10 +308,10 @@ bliss/
 ## Testing
 
 ```bash
-pnpm test              # run all 4,732 tests across all apps
-pnpm test:api          # 2,146 tests (Vitest) — unit + integration
-pnpm test:backend      # 1,387 tests (Jest) — unit + integration
-pnpm test:web          # 1,199 tests (Vitest + MSW) — hooks, pages, components, contexts
+pnpm test              # run all 6,207 tests across all apps
+pnpm test:api          # 2,814 tests (Vitest) — unit + integration
+pnpm test:backend      # 1,670 tests (Jest) — unit + integration
+pnpm test:web          # 1,723 tests (Vitest + MSW) — hooks, pages, components, contexts
 ```
 
 ---

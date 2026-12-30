@@ -7,7 +7,6 @@ const { Decimal } = require('@prisma/client/runtime/library');
 const {
   calculateTotalInvested,
   calculateInvestmentState,
-  calculateDebtState,
   calculatePortfolioItemState,
 } = require('../../../utils/portfolioItemStateCalculator');
 
@@ -177,26 +176,15 @@ describe('portfolioItemStateCalculator', () => {
     });
   });
 
-  describe('calculateDebtState()', () => {
-    it('computes balance as net of debits minus credits', () => {
-      const txs = [
-        { debit: null, credit: 10000 }, // loan origination
-        { debit: 500, credit: null },    // payment
-        { debit: 300, credit: null },    // payment
-      ];
-      // balance = -10000 + 500 + 300 = -9200
-      expect(calculateDebtState(txs).costBasis.toNumber()).toBe(-9200);
-    });
-
-    it('always returns realizedPnL of zero for debt items', () => {
-      expect(calculateDebtState([{ debit: 500, credit: null }]).realizedPnL.toNumber()).toBe(0);
-    });
-  });
-
   describe('calculatePortfolioItemState()', () => {
     it('returns an empty object for an empty transactions array', async () => {
       const result = await calculatePortfolioItemState([]);
       expect(result).toEqual({});
+    });
+
+    it('returns no state for a debt, so it can never overwrite the debt processor (#191)', async () => {
+      const txs = [{ debit: null, credit: 1000, transaction_date: new Date('2024-01-01'), currency: 'USD', category: { type: 'Debt' } }];
+      expect(await calculatePortfolioItemState(txs)).toEqual({});
     });
 
     it('routes Investments type and returns costBasis, quantity, realizedPnL', async () => {

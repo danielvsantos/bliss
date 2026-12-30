@@ -18,7 +18,7 @@ Triggered by a bulk transaction import (`TRANSACTIONS_IMPORTED` event).
 1.  **`process-portfolio-changes`**: Initializes/updates all `PortfolioItem` records.
 2.  **`process-cash-holdings`**: Generates authoritative holdings for all CASH items (transaction-date-only strategy).
 3.  **`full-rebuild-analytics`**: Rebuilds all analytics data for cross-currency reporting.
-4.  **`value-all-assets` & Debt Processors**: The valuation engine and specialized debt processors run in parallel to generate history for all non-cash items and value history for cash items. `value-all-assets` is deduplicated per tenant — see [Full-valuation deduplication](#full-valuation-deduplication).
+4.  **`value-all-assets` & the debt jobs**: The valuation engine and the debt processor (`process-simple-liability`, `process-amortizing-loan`) run in parallel to generate history for all non-cash items and value history for cash items. `value-all-assets` is deduplicated per tenant — see [Full-valuation deduplication](#full-valuation-deduplication).
 
 #### Full-valuation deduplication
 Every `value-all-assets` enqueue except admin rebuilds carries BullMQ's simple-mode deduplication option, keyed per tenant (`fullValuationDedupOpts(tenantId)` in `queues/portfolioQueue.js` → `deduplication: { id: 'value-all-assets:<tenantId>' }`). While a full valuation for that tenant is waiting, delayed, active or retrying, a second add is dropped and returns the existing job's id. The key is released as soon as the job completes or finally fails.
@@ -43,7 +43,9 @@ Triggered by a manual transaction change (e.g., `MANUAL_TRANSACTION_MODIFIED` ev
 1.  **`process-portfolio-changes`**: Links transaction to portfolio item
 2.  **`process-cash-holdings`**: Processes cash impact (scoped)
 3.  **`scoped-update-analytics`**: Recalculates analytics
-4.  **`value-portfolio-items`**: Updates valuations
+4.  **`value-portfolio-items`**: Updates valuations; debts go to the debt processor (see 6.4.8)
+
+For a debt, step 1 already runs the debt processor, so the balance is right as soon as that job ends.
 
 **Deleting an Investment/Debt transaction (#94):** the event carries `isDeletion: true`, so the scheduler enqueues `process-portfolio-changes` with `deletedTransaction` (the row no longer exists). `handleDeletion` recalculates the item from its remaining transactions (quantity, FIFO lots, MANUAL auto-seeded prices) or prunes it when empty (income terms detached — see `22-passive-income.md`), then emits `PORTFOLIO_CHANGES_PROCESSED` with the deleted row's date scope, so steps 2–4 run as for an edit. Before #94 a delete only re-ran valuation (`recalculate-portfolio-items`): quantity stayed stale, emptied items lingered and cash/analytics never ran.
 
@@ -64,6 +66,8 @@ This ensures portfolio history has no gaps even when no transactions occur for d
     - `process-simple-liability` (simple debts)
     - `process-amortizing-loan` (amortizing loans)
 
+    The two debt jobs rewrite every day of every debt, so a wrong stored value (such as the 0 balances from before #191) is repaired by the next nightly run.
+
 **Important:** `process-cash-holdings` is intentionally excluded. Cash holdings haven't changed (no new transactions), and that job emits `CASH_HOLDINGS_PROCESSED` which cascades into a full analytics rebuild + a second valuation run. The `value-all-assets` job already handles cash assets via its forward-fill logic.
 3.  **Idempotency**: The valuation engine deletes and rebuilds all history, so running it multiple times *sequentially* is safe. Concurrent runs for the same tenant are not safe: they race each other's delete/create. The nightly `value-all-assets` therefore shares the per-tenant deduplication key with the event cascade (see [Full-valuation deduplication](#full-valuation-deduplication)), in addition to its date-scoped `jobId`.
 
@@ -79,7 +83,7 @@ The following unique constraints protect against duplicate records from concurre
 
 - **`PortfolioItem`**: `@@unique([tenantId, symbol, accountId])` — each (tenant, symbol, account) triple maps to exactly one portfolio item. The `accountId` dimension means that holding AAPL in two different brokerage accounts creates two independent `PortfolioItem` rows with separate FIFO lot stacks and PnL tracking. This applies to all asset types — market-priced and manually-valued alike.
 - **`PortfolioHolding`**: `@@unique([portfolioItemId, date])` — prevents duplicate holdings for the same asset on the same date. The `createMany({ skipDuplicates: true })` calls in the cash processor and valuation engine rely on this constraint.
-- **`PortfolioValueHistory`**: `@@unique([assetId, date, source])` — prevents duplicate value history records. The forward-fill logic in the valuation engine creates daily records; this constraint ensures idempotency.
+- **`PortfolioValueHistory`**: `@@unique([assetId, date, source])` — prevents duplicate value history records. Debts are also protected by a row lock per item (see 6.4.7). The forward-fill logic in the valuation engine creates daily records; this constraint ensures idempotency.
 
 ## 6.3. Core Principle: Server-Side State and Currency Conversion
 
@@ -123,7 +127,7 @@ This stage is handled by the `process-portfolio-changes.js` worker. Its primary 
 1.  **Asset Key Generation**: It uses the `asset-aggregator.js` utility to generate a consistent, unique key for each asset (e.g., the ticker `AAPL` for Apple stock). The key is **account-scoped**: the same ticker held in two different brokerage accounts generates two distinct keys (`AAPL::7` and `AAPL::12`), resulting in two independent `PortfolioItem` rows with separate FIFO lot stacks.
 2.  **Transaction Grouping**: It groups all investment and debt transactions by this `symbol::accountId` key. All asset types — market-priced and manually-valued alike — are isolated per account, giving consistent FIFO lot tracking regardless of pricing strategy.
 3.  **Upsert Logic**: It performs a non-destructive "upsert" using the three-part unique key `(tenantId, symbol, accountId)`. If a `PortfolioItem` for a given key does not exist, it is created. A key piece of business logic is the **Origination Transaction Rule**: an item is only created if there is at least one "buy" (debit) or "origination" (credit) transaction. This prevents erroneous items from being created from sell-only transactions.
-4.  **Initial State Calculation**: Upon creation, it calls the `calculatePortfolioItemState` utility (`src/utils/portfolioItemStateCalculator.js`) to compute the complete initial state of the new item from its transaction history. This utility uses the same transaction normalization logic as the valuation engine to handle BUY/SELL transactions with missing quantities, ensuring consistent calculations across all pipeline stages. The calculation includes all native and USD-denominated fields (`costBasis`, `costBasisInUSD`, etc.). Critically, the USD-denominated `realizedPnLInUSD` is computed using **proper FIFO lot-matching with historical FX rates**: each buy lot records the BRL→USD (or other currency→USD) rate at the buy date, and each sell converts proceeds at the sell-date rate. The per-lot PnL in USD is `(salePrice × qty × sellRate) − (lotPrice × qty × buyRate)`, summed across all FIFO-consumed lots. This ensures accurate USD PnL even when the exchange rate fluctuates between buy and sell dates.
+4.  **Initial State Calculation**: Upon creation, it calls the `calculatePortfolioItemState` utility (`src/utils/portfolioItemStateCalculator.js`) to compute the complete initial state of the new item from its transaction history. This utility uses the same transaction normalization logic as the valuation engine to handle BUY/SELL transactions with missing quantities, ensuring consistent calculations across all pipeline stages. The calculation includes all native and USD-denominated fields (`costBasis`, `costBasisInUSD`, etc.). Critically, the USD-denominated `realizedPnLInUSD` is computed using **proper FIFO lot-matching with historical FX rates**: each buy lot records the BRL→USD (or other currency→USD) rate at the buy date, and each sell converts proceeds at the sell-date rate. The per-lot PnL in USD is `(salePrice × qty × sellRate) − (lotPrice × qty × buyRate)`, summed across all FIFO-consumed lots. This ensures accurate USD PnL even when the exchange rate fluctuates between buy and sell dates. The utility covers investments only: a new debt is valued by the debt processor once its transactions are linked.
 5.  **Transaction Linking**: It ensures every transaction is linked via the `portfolioItemId` to its parent `PortfolioItem`. The lookup key is always `symbol::tx.accountId` — consistent with the grouping step.
 6.  **Pruning**: It cleans up any "orphan" `PortfolioItem` records that are no longer referenced by any transactions.
 7.  **Event Emission**: Upon completion, it emits a `PORTFOLIO_CHANGES_PROCESSED` event, which triggers the next stage of the pipeline.
@@ -344,26 +348,46 @@ The `holdings-calculator.js` infers the transaction type from its financial prop
   - Uses Average Cost Basis calculation for realized gains/losses
 - **Performance Optimization**: The calculator is stateful and processes all transactions for an asset in memory to avoid N+1 database queries
 
-### 6.4.7. Simple Liability Processor (`simple-liability-processor.js`)
+### 6.4.7. Debt Processor (`debt-processor.js`)
 
-- **Responsibility**: This worker is the **authoritative source of truth** for `Simple Liability` assets. It is responsible for generating their daily value history and updating their final state.
-- **Logic**: It is self-sufficient. It calculates the initial balance by finding the first credit transaction and then generates a daily running balance by subtracting payments. It contains its own currency pre-fetching and conversion logic to accurately maintain the `costBasisInUSD` and `currentValueInUSD` fields.
+`processDebts(job)` is the **only writer** of a debt's balance, daily holdings and value history, for both debt kinds (#191). Every route ends here: a saved, edited, moved or deleted transaction, an import, a bank sync, a manual value, a single-asset rebuild, a full rebuild and the nightly run. A "debt" is an item whose category `processingHint` is `SIMPLE_LIABILITY` or `AMORTIZING_LOAN` (`isDebtItem()` in `utils/debtSchedule.js`).
 
-### 6.4.8. Amortizing Loan Processor (`amortizing-loan-processor.js`)
+**Calculation.** The pure `buildDebtSchedule()` (`utils/debtSchedule.js`) returns one row per UTC day, from the start day to today inclusive. The stored balance is the last row, so balance and history cannot disagree. Credits are borrowings, debits are repayments; they are grouped by UTC day first, whatever time they carry.
 
-- **Responsibility**: This worker is the **authoritative source of truth** for `Amortizing Loan` assets.
-- **Business Logic**: This processor contains critical, specialized business logic. It is self-sufficient and prioritizes data from the **`DebtTerms` table** as the definitive source for a loan's `initialBalance` and `originationDate`. If no `DebtTerms` record exists, it gracefully falls back to using the first credit transaction.
-- **Currency Logic**: Its currency pre-fetching logic is robust. It determines the true earliest date for its rate query by comparing the `originationDate` from `DebtTerms` with the date of the earliest transaction, ensuring the rate for the origination date is always available.
+| | Simple liability | Amortizing loan |
+|---|---|---|
+| Start | Day of the first credit | `DebtTerms.originationDate`, else the first credit |
+| Amount borrowed (cost basis) | All credits to date | `DebtTerms.initialBalance`, else the first credit. Later credits don't count |
+| Repayments | Every debit from the start day | Every debit from the start day |
+
+- The balance never goes below 0, so an overpaid debt never counts as an asset. The overpayment is carried forward: borrow 1,000, repay 1,200, borrow 500 gives 1,000, then 0, then 300.
+- Movements dated before the start day are ignored, in the balance and in history.
+- There is no debt (all values 0, no holdings or history) when the item has no transactions, when it has neither a credit nor usable terms, or when the start day is in the future. Debt terms are kept.
+
+**What is stored**
+
+| Target | Values |
+|---|---|
+| `PortfolioHolding` (daily) | `quantity` 1, `costBasis` = borrowed to date, `totalValue` = −balance |
+| `PortfolioValueHistory` (daily) | `nativeValue` = −balance, `valueInUSD` = −balance × that day's rate, `source` = `SYSTEM` |
+| `PortfolioItem` | The last day's values; `costBasisInUSD` = each borrowing at its own day's rate; realized P&L and total invested 0 |
+
+**Currency.** Rates come from the stored `CurrencyRate` rows (`getAllStoredRates()`), after one `getOrCreateCurrencyRate(today)` per currency and job. A day without a rate uses the nearest earlier one, else the first later one. A currency with no rate at all fails the debt; it is never stored as 0.
+
+**Writes.** Each debt is rebuilt in one database transaction: lock the item (`FOR NO KEY UPDATE`, which does not block saving a transaction on it), read its transactions and terms, delete its holdings and history, insert the new rows, update the item. Runs for the same debt are therefore serialized, and the last one always has the newest data. If a debt fails, its previous values stay, the error is logged, and the other debts continue; the job resolves with `{ success: false, processed, failed }`.
+
+### 6.4.8. Routing debts
+
+`valueItems()` in `portfolioWorker.js` splits any list of items between the debt processor and the valuation engine. Every job that takes `portfolioItemIds` must use it. The valuation engine has no price for a debt: until #191, `value-portfolio-items` sent debts there, which deleted their records and stored a balance of 0. As a safety net, `generatePortfolioValuation` now ignores debts and logs an error.
 
 ## 6.5. Recalculate Portfolio Items (`recalculate-portfolio-items`)
 
 This job is dispatched by the `eventSchedulerWorker` when individual portfolio items need revaluing (`MANUAL_PORTFOLIO_PRICE_UPDATED`). It only runs valuation — it never recomputes quantity/lots from transactions — so transaction deletes no longer use it (#94, see *Scoped Update*). It groups the provided `portfolioItemIds` by their processing type and dispatches them to the correct processors:
 
 - **Investments** (default): sent to `generatePortfolioValuation`.
-- **Simple Liabilities** (`processingHint === 'SIMPLE_LIABILITY'`): sent to `simpleLiabilityProcessor`.
-- **Amortizing Loans** (`processingHint === 'AMORTIZING_LOAN'`): sent to `processAmortizingLoan`.
+- **Debts** (`SIMPLE_LIABILITY`, `AMORTIZING_LOAN`): sent to `processDebts`.
 
-All three types are processed in parallel via `Promise.all`.
+Both run in parallel via `Promise.all`, through the same `valueItems()` helper as `value-portfolio-items`.
 
 ## 6.6. Debounced Job Scheduling
 
@@ -395,7 +419,7 @@ Before the portfolio can be processed, transactions must be present in the syste
 This is a lightweight worker triggered when a transaction is manually updated or deleted. Its role is nuanced and respects the separation of concerns.
 
 - **For Investments**: It performs a full state recalculation by calling the `calculatePortfolioItemState` utility.
-- **For Debt**: It does **not** perform any state calculations. For `Debt` items, it logs that it is skipping the asset and exits. This is critical because the authoritative calculation for `Debt` must be performed by the specialized processors, which are triggered by separate events. This prevents this worker from overwriting the correct state with a simplified calculation.
+- **For Debt**: It does **not** perform any state calculations. For `Debt` items, it logs that it is skipping the asset and exits. This is critical because the authoritative calculation for `Debt` must be performed by the debt processor, which is triggered by separate events. This prevents this worker from overwriting the correct state with a simplified calculation.
 
 ## 6.9. Default Categories
 
@@ -419,5 +443,8 @@ The `Funds` hint change from `MANUAL` to `API_FUND` enables automatic pricing vi
 | Unit | `twelveDataService.test.js` | 12 | All 4 API methods, weekend backtrack, error handling |
 | Unit | `stockService.test.js` | 8 | Provider dispatch (TWELVE_DATA vs ALPHA_VANTAGE) |
 | Unit | `portfolioItemStateCalculator.test.js` | 20 | Default assetQuantity=1, FIFO, pro-rata unit-proxy sells, multi-withdrawal, cross-currency conversion, non-USD FIFO realizedPnLInUSD with historical FX rates |
+| Unit | `debtSchedule.test.js` | 21 | Debt balance per day for both kinds, every edge case, exchange-rate fallback |
+| Unit | `valuation-debt-guard.test.js` | 2 | The valuation engine leaves debts alone |
+| Integration | `debtProcessing.test.js` | 17 | Debts end to end: every route, repair of stored zeros, concurrency, currency, rollback, tenant isolation |
 | Integration | `ticker.test.js` | 7 | Route auth, validation, response |
 | Integration | `pricing.test.js` | 6 | API_FUND routing, price not found |
