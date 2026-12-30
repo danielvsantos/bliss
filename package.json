@@ -43,6 +43,7 @@
     ],
     "//overrides-78-audit": "#78 (2026-12 audit): ws ^8.23.1 (GHSA pong DoS), hono / @hono/node-server under @modelcontextprotocol/sdk (path and middleware bypasses), fast-xml-parser ^5.12.1 (ReDoS; @google-cloud/storage), qs ^6.16.1, cross-spawn ^7.1.0 (Windows-only, dev tooling), dompurify ^3.5.1 (GHSA-hrxw-jjj6-2g2j, docs site via @scalar).",
     "//overrides-follow-redirects": "follow-redirects ^1.16.2: GHSA-mrwp-f3q8-3g9p (high; axios under plaid, api and backend still resolves 1.16.1).",
+    "//overrides-191-audit": "Audit gate, 2026-12-30: axios ^1.22.0 (GHSA-6746-99mh-37fc high, GHSA-26pv-57r2-4g6r moderate; direct deps bumped, the entry covers plaid and @vueuse/integrations), unzipper ^0.12.5 (GHSA-2756-j7rr-9464; exceljs 4.4.0 pins ^0.10), parse5 ^8.1.1 (GHSA-wp8c-jm64-5g84; docs site via @scalar, scoped to its two hast-util parents so the jsdom test tooling stays on 7.x). papaparse (GHSA-2m3w-6mh6-8j3w) is a direct dependency and needs no entry.",
     "//auditConfig": [
       "Audit allowlist: advisories that genuinely cannot be fixed. Read by",
       "`pnpm audit` in .github/workflows/security-audit.yml. Each entry needs a",
@@ -101,7 +102,11 @@
       "@hono/node-server": "^2.1.11",
       "fast-xml-parser@5": "^5.12.1",
       "qs@6": "^6.16.1",
-      "cross-spawn@7": "^7.1.0"
+      "cross-spawn@7": "^7.1.0",
+      "axios@1": "^1.22.0",
+      "unzipper": "^0.12.5",
+      "hast-util-from-html>parse5": "^8.1.1",
+      "hast-util-raw>parse5": "^8.1.1"
     },
     "//patchedDependencies": [
       "nextra-theme-docs@4.6.1: LayoutPropsSchema requires `children`, but <Layout>",

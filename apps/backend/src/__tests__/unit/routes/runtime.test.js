@@ -132,7 +132,7 @@ describe('GET /api/runtime', () => {
     // unapplied override is exactly the failure this endpoint exists to catch,
     // so assert the floors rather than just "some version string".
     it.each([
-      ['axios', 1, 18],
+      ['axios', 1, 22],
       ['ws', 8, 21],
       ['lodash', 4, 18],
       ['form-data', 4, 0],
