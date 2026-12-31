@@ -126,7 +126,7 @@ you recover. Cross-checked against `.env.example`,
 
 | Secret | Purpose | Read by | Docker `.env` | Railway | If wrong | Recovery |
 |---|---|---|---|---|---|---|
-| `ENCRYPTION_SECRET` | AES-256-GCM key for data at rest (transaction descriptions, account numbers, Plaid tokens, user emails, `PlaidTransaction.rawJson`) | api, backend | ✅ | ✅ (api + backend) | Every encrypted field unreadable | **Irreversible** without the correct key — see [ENCRYPTION_SECRET](#encryption_secret) below |
+| `ENCRYPTION_SECRET` | AES-256-GCM key for data at rest (transaction descriptions, account numbers, Plaid tokens, user emails, `PlaidTransaction.rawJson`, bank-sync and import review text) | api, backend | ✅ | ✅ (api + backend) | Every encrypted field unreadable | **Irreversible** without the correct key — see [ENCRYPTION_SECRET](#encryption_secret) below |
 | `ENCRYPTION_SECRET_PREVIOUS` | Dual-key fallback during rotation | api, backend | ✅ (rotation only) | ✅ (rotation only) | N/A — optional | N/A |
 | `JWT_SECRET_CURRENT` | Signs session JWTs | api | ✅ | ✅ (api only) | Sign-in fails / all sessions invalid | Restart |
 | `JWT_SECRET_PREVIOUS` | Optional zero-re-login fallback during JWT rotation | api | ✅ (rotation only) | ✅ (rotation only) | N/A — optional | N/A |
@@ -195,6 +195,11 @@ follow it in order.
    nothing breaks yet — the dual-key window only starts mattering once you
    run the script in step 4.
 
+   **Upgraded from a version without encrypted review data?** Convert the stored
+   rows first (see [Upgrade: Encrypted Review Data](/docs/guides/upgrade-encrypted-review-data)).
+   The re-encryption script refuses to start while readable review values remain,
+   and names the command.
+
 4. **Run the re-encryption script**, immediately after all services confirm
    the dual-key deploy:
    ```bash
@@ -236,7 +241,10 @@ follow it in order.
 
    This scans `User.email`, `SignupInvite.email`, `Account.accountNumber`,
    `Transaction.description`, `Transaction.details`, `PlaidItem.accessToken`,
-   `RecurringCharge.merchantLabel`, and `PlaidTransaction.rawJson` — every
+   `RecurringCharge.merchantLabel`, `PlaidTransaction.rawJson`, the review text
+   (`PlaidTransaction` name, merchantName, classificationReasoning, processingError;
+   `StagedImportRow` description, details, rawData, updateDiff) and the bank and
+   session fields listed in `encryptionRotationCoverage.mjs` — every
    field the rotation script touches — and confirms each decrypts under the
    **new key alone** (it never reads `ENCRYPTION_SECRET_PREVIOUS`, so it
    can't be fooled into passing while data is still on the old key). Exit
@@ -288,7 +296,8 @@ assume: on a small dataset it's low single-digit minutes; at 30,000+
 Transaction rows plus thousands of Plaid transactions, expect somewhere in
 the 15–30 minute range for a first-ever rotation (step 4) — less on repeat
 runs, since already-migrated fields are skipped — plus a few more minutes
-per `verify-encryption-key.mjs` pass (step 5, and again in step 8). **Get
+per `verify-encryption-key.mjs` pass (step 5, and again in step 8). Review text
+adds little: its values share one salt, so their key is derived once per run. **Get
 your own number from the [pre-flight dry run](#pre-flight-checklist)** on a
 copy of your real row counts before you schedule the maintenance window,
 rather than

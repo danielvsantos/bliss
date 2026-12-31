@@ -2,6 +2,7 @@ const { Queue } = require('bullmq');
 const { getRedisConnection } = require('../utils/redis');
 const { trackQueue } = require('../utils/activityTracker');
 const logger = require('../utils/logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const ANALYTICS_QUEUE_NAME = 'analytics';
 
@@ -31,11 +32,11 @@ const getAnalyticsQueue = () => {
 
         // Attach event listeners only once, right after creation
         analyticsQueueInstance.on('error', (error) => {
-            logger.error('Analytics queue error:', { error: error.message });
+            logger.error('Analytics queue error:', { error: describeError(error) });
         });
 
         analyticsQueueInstance.on('failed', (job, error) => {
-            logger.error('Analytics job failed:', { jobId: job.id, name: job.name, error: error.message });
+            logger.error('Analytics job failed:', { jobId: job.id, name: job.name, error: describeError(error) });
         });
 
         analyticsQueueInstance.on('completed', (job) => {

@@ -125,7 +125,7 @@ Two bank feeds, one review queue. Pick the one that covers your bank, right in t
 - **Plaid (US, Canada, UK)** — One-click linking of checking, savings, credit cards and investment accounts; cursor-based incremental sync with up to 2 years of history on first connect; re-auth handling and automated token rotation. Needs server keys (`PLAID_CLIENT_ID` / `PLAID_SECRET`)
 - **Enable Banking (EU, PSD2)** — Connect EU banks (Revolut ES first) through the bank's own PSD2 consent page. Each workspace brings its own Enable Banking application (app ID + private key in Settings → Bank sync, or during onboarding), so there are no env vars; booked transactions only, with a reminder before the consent expires. See the [Enable Banking guide](https://blissfinance.co/docs/guides/enable-banking)
 - **Connection health monitoring** — Sync logs and reconnect prompts for both providers
-- **Encrypted at rest** — Plaid access tokens, Enable Banking credentials and raw payloads stored with AES-256-GCM
+- **Encrypted at rest** — Access tokens, Enable Banking credentials, raw payloads and the transaction text waiting in review are stored with AES-256-GCM
 
 ### Built for AI Agents
 
@@ -148,7 +148,17 @@ Host completely isolated financial environments for family, friends, or a partne
 
 #### AES-256-GCM Encryption at Rest
 
-Self-hosted doesn't mean risk-free. Transaction descriptions, account numbers, and Plaid access tokens are encrypted before they reach the database, and so are Enable Banking application keys. Classification lookup tables use SHA-256 hashes instead of plaintext for performance indexes. A documented [key rotation procedure](https://blissfinance.co/docs/guides/key-rotation) covers `ENCRYPTION_SECRET` and every other Bliss-owned secret. No telemetry, no cloud sync, no third-party analytics — every byte stays on your hardware, except what you choose to send to an LLM provider or hand to an AI agent you connect.
+Self-hosted doesn't mean risk-free. Bliss encrypts these before they reach the database:
+
+- Transaction descriptions and details, including bank-sync and import rows waiting for review
+- Account numbers and IBANs, and user email addresses
+- Plaid access tokens, raw bank payloads, and Enable Banking and eToro credentials
+
+Two things are not encrypted: amounts, and the name of an investment you track without a ticker, which Bliss takes from its transaction description. Classification lookup tables use SHA-256 hashes instead of descriptions, and logs contain ids and error codes instead of transaction text.
+
+This protects your data if someone gets the database, a backup or the logs. It does not hide it from whoever runs the server, because they also hold the encryption key. Upgrading an existing instance? [Encrypt the rows already stored](https://blissfinance.co/docs/guides/upgrade-encrypted-review-data).
+
+A documented [key rotation procedure](https://blissfinance.co/docs/guides/key-rotation) covers `ENCRYPTION_SECRET` and every other Bliss-owned secret. No telemetry, no cloud sync, no third-party analytics — every byte stays on your hardware, except what you choose to send to an LLM provider or hand to an AI agent you connect.
 
 #### Event-Driven Analytics
 
@@ -308,10 +318,10 @@ bliss/
 ## Testing
 
 ```bash
-pnpm test              # run all 6,207 tests across all apps
-pnpm test:api          # 2,814 tests (Vitest) — unit + integration
-pnpm test:backend      # 1,670 tests (Jest) — unit + integration
-pnpm test:web          # 1,723 tests (Vitest + MSW) — hooks, pages, components, contexts
+pnpm test              # run all 6,357 tests across all apps
+pnpm test:api          # 2,867 tests (Vitest) — unit + integration
+pnpm test:backend      # 1,766 tests (Jest) — unit + integration
+pnpm test:web          # 1,724 tests (Vitest + MSW) — hooks, pages, components, contexts
 ```
 
 ---

@@ -14,6 +14,7 @@
  */
 
 import Redis from 'ioredis';
+import { describeError } from '@bliss/shared/log-safety';
 
 let redis = null;
 let warnedOnce = false;
@@ -38,7 +39,7 @@ function getRedis() {
   });
 
   redis.on('error', (err) => {
-    console.error('[denylist] Redis error:', err.message);
+    console.error('[denylist] Redis error:', describeError(err));
   });
 
   return redis;
@@ -57,7 +58,7 @@ export async function addToDenylist(jti, ttlSeconds) {
   try {
     await client.set(`denylist:${jti}`, '1', 'EX', ttl);
   } catch (err) {
-    console.error('[denylist] Failed to add jti to denylist:', err.message);
+    console.error('[denylist] Failed to add jti to denylist:', describeError(err));
   }
 }
 
@@ -74,7 +75,7 @@ export async function isRevoked(jti) {
     const exists = await client.exists(`denylist:${jti}`);
     return exists === 1;
   } catch (err) {
-    console.error('[denylist] Failed to check denylist:', err.message);
+    console.error('[denylist] Failed to check denylist:', describeError(err));
     return false; // Fail open: prefer availability over strict revocation
   }
 }

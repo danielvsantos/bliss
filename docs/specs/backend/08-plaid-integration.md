@@ -152,6 +152,10 @@ This provides immediate UI feedback without waiting for the next `ITEM.ERROR` we
 
 The full Plaid API response for each transaction is encrypted (AES-256-GCM) and stored in `PlaidTransaction.rawJson` for auditing and future replayability.
 
+### Review Text Encryption (#184)
+
+`name`, `merchantName`, `classificationReasoning` and `processingError` are encrypted by the Prisma extension with the shared review salt (see [architecture → Encryption at Rest](../../architecture.md#encryption-at-rest)), for Plaid and Enable Banking. SQL can no longer match on them: read the rows, then compare in code (`confirm-seeds`, `merchant-history`). Rows are kept for as long as the connection exists, because they stop the same bank transaction from being added twice, allow re-queueing and feed merchant history.
+
 ---
 
 ## 2. Processing: `PlaidProcessorWorker`
@@ -176,7 +180,7 @@ Takes the raw staged data and applies business logic.
 9. **Rate-limit handling**: If `geminiService.classifyTransaction()` exhausts retries due to a 429 (quota), the row is **not** marked `processed = true` — it is left eligible for the next job run. After Phase 2, if any rows were deferred, the worker re-queues itself with a 60-second delay.
 10. **Non-rate-limit classification failure (two-phase retry)**: Any other classification error (e.g. an LLM call timing out — see `baseAdapter.js`'s hard 5-second timeout) is handled by `handleClassificationFailure()`, shared by both the Phase 1 and Phase 2 failure paths:
     - **First failure** (`classificationRetryCount < 1`): the row is left `processed = false`, `promotionStatus = 'PENDING'` — invisible to the user — with `classificationRetryCount` incremented and `processingError` recorded. The end-of-job re-queue (60-second delay) picks it up again, same mechanism as the rate-limit path.
-    - **Second failure** (`classificationRetryCount >= 1`): the row goes terminal — `processed = true`, `promotionStatus = 'FAILED'`, `processingError` set to the latest message. This is now visible in Transaction Review and counted in the "needs attention" badge. Without this two-phase handling, a transient failure would previously leave the row `processed = true` with `promotionStatus` still `'PENDING'` — invisible to every read path (Review's default `CLASSIFIED` filter, the notifications badge, and this same `allPending` query) and never retried.
+    - **Second failure** (`classificationRetryCount >= 1`): the row goes terminal — `processed = true`, `promotionStatus = 'FAILED'`, `processingError` set to the latest message. `classify()` throws a fixed text that names only the kind of failure: it contains "rate limit" or "timed out" where that applies, which this worker and the review drawer look for (#184). This is now visible in Transaction Review and counted in the "needs attention" badge. Without this two-phase handling, a transient failure would previously leave the row `processed = true` with `promotionStatus` still `'PENDING'` — invisible to every read path (Review's default `CLASSIFIED` filter, the notifications badge, and this same `allPending` query) and never retried.
 11. **Completion**: Emits `TRANSACTIONS_IMPORTED` to trigger the analytics chain.
 
 ---
@@ -312,7 +316,8 @@ When a user connects a new bank, the initial sync retrieves only the last 30–9
 ## Security
 
 - **Token Encryption**: `accessToken` is AES-256-GCM encrypted at rest in `PlaidItem`. Decrypted automatically by Prisma middleware.
-- **Payload Encryption**: `PlaidTransaction.rawJson` is encrypted to protect PII while preserving the exact Plaid response.
+- **Payload Encryption**: `PlaidTransaction.rawJson` is encrypted to protect PII while preserving the exact Plaid response. The review text fields are encrypted too (#184).
+- **Logs**: ids, counts, source and confidence only. Never a name, merchant or AI reason (#184).
 - **Webhook Verification**: `POST /api/plaid/webhook` verifies the `plaid-verification-jwt` header using Plaid's JWKS endpoint (`jose` library). Replay attacks are prevented by validating the `iat` claim (5-minute window). Verification is skipped in non-production for sandbox testing convenience. See `docs/specs/api/08-plaid-integration.md` for full webhook routing details.
 
 ---
@@ -344,7 +349,7 @@ When a user clicks **Reconnect Bank**:
 | `ITEM.LOGIN_REQUIRED` webhook | — | `LOGIN_REQUIRED` |
 | `ITEM.USER_PERMISSION_REVOKED` webhook | — | `REVOKED` |
 
-Failed jobs are logged by BullMQ's `worker.on('failed', ...)` handler. `PlaidSyncLog` records are always written even for failed syncs, including the error message.
+Failed jobs are logged by BullMQ's `worker.on('failed', ...)` handler. `PlaidSyncLog` records are always written even for failed syncs, including the error (name, code and status; never a provider's text, which can quote a transaction).
 
 ---
 

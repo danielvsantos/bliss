@@ -1,6 +1,7 @@
 const prisma = require('../../prisma/prisma');
 const logger = require('./logger');
 const { computeDescriptionHash } = require('./descriptionHash');
+const { describeError } = require('@bliss/shared/log-safety');
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // DESCRIPTION → CATEGORY LOOKUP CACHE
@@ -60,7 +61,7 @@ async function buildLookupForTenant(tenantId) {
       `Description cache built for tenant ${tenantId}: ${lookupMap.size} unique descriptions (from DescriptionMapping)`
     );
   } catch (error) {
-    logger.error(`Failed to build description cache for tenant ${tenantId}:`, error);
+    logger.error(`Failed to build description cache for tenant ${tenantId}:`, describeError(error));
 
     // Return stale cache if available
     const stale = tenantDescriptionCache.get(tenantId);
@@ -145,7 +146,7 @@ function addDescriptionEntry(description, categoryId, tenantId) {
     update: { categoryId },
     create: { tenantId, descriptionHash: hash, categoryId },
   }).catch((err) => {
-    logger.warn(`DescriptionMapping upsert failed for tenant ${tenantId}: ${err.message}`);
+    logger.warn(`DescriptionMapping upsert failed for tenant ${tenantId}: ${describeError(err)}`);
   });
 }
 

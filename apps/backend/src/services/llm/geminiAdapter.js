@@ -18,6 +18,7 @@ const {
   buildClassificationBody,
   validateClassificationResponse,
 } = require('./classificationPromptHelpers');
+const { SafeError } = require('@bliss/shared/log-safety');
 
 // ─── Default models (overridable per env var) ─────────────────────────────────
 const DEFAULTS = {
@@ -61,8 +62,8 @@ function isRateLimitError(error) {
  * @returns {Promise<number[]>} — Float array of length 768
  */
 async function generateEmbedding(text) {
-  if (!genAI) throw new Error('Gemini API key not configured');
-  if (!text || text.trim().length === 0) throw new Error('Empty text cannot be embedded');
+  if (!genAI) throw new SafeError('Gemini API key not configured');
+  if (!text || text.trim().length === 0) throw new SafeError('Empty text cannot be embedded');
 
   const model = genAI.getGenerativeModel({ model: EMBEDDING_MODEL });
 
@@ -94,8 +95,8 @@ async function generateEmbedding(text) {
  *   FALLBACK in the prompt — callers route those to manual review.
  */
 async function classifyTransaction(description, merchantName, categories, bankCategoryHint = null, options = {}) {
-  if (!genAI) throw new Error('Gemini API key not configured');
-  if (!categories || categories.length === 0) throw new Error('No categories provided');
+  if (!genAI) throw new SafeError('Gemini API key not configured');
+  if (!categories || categories.length === 0) throw new SafeError('No categories provided');
 
   const model = genAI.getGenerativeModel({
     model: CLASSIFICATION_MODEL,
@@ -146,7 +147,7 @@ ${buildClassificationBody({ description, merchantName, amount, currency, categor
  * @returns {Promise<Array>}
  */
 async function generateInsightContent(input, options = {}) {
-  if (!genAI) throw new Error('Gemini API key not configured');
+  if (!genAI) throw new SafeError('Gemini API key not configured');
 
   const { temperature = 0.4 } = options;
 
@@ -176,7 +177,7 @@ async function generateInsightLegacy(prompt, { temperature }) {
       const parsed = JSON.parse(responseText);
 
       if (!Array.isArray(parsed)) {
-        throw new Error(`Expected JSON array but got: ${typeof parsed}`);
+        throw new SafeError(`Expected JSON array but got: ${typeof parsed}`);
       }
       return parsed;
     },
@@ -223,10 +224,10 @@ function toGeminiSchema(schema) {
 
 async function generateInsightStructured({ systemBlocks, userMessage, schema }, { temperature }) {
   if (!Array.isArray(systemBlocks) || !systemBlocks.length) {
-    throw new Error('Gemini structured insight call missing systemBlocks');
+    throw new SafeError('Gemini structured insight call missing systemBlocks');
   }
   if (!schema) {
-    throw new Error('Gemini structured insight call missing schema');
+    throw new SafeError('Gemini structured insight call missing schema');
   }
 
   // Gemini takes the system message as a single string under
@@ -258,7 +259,7 @@ async function generateInsightStructured({ systemBlocks, userMessage, schema }, 
 
       // responseSchema is the bare array form, so the response is the array directly.
       if (!Array.isArray(parsed)) {
-        throw new Error(`Expected JSON array but got: ${typeof parsed}`);
+        throw new SafeError(`Expected JSON array but got: ${typeof parsed}`);
       }
       return parsed;
     },

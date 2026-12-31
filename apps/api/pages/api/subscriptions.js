@@ -37,6 +37,7 @@ import { eventOrigin } from '../../utils/eventOrigin.js';
 import { batchFetchRates } from '../../utils/currencyConversion.js';
 import { hashMerchant } from '../../utils/merchantNormalize.js';
 import { getRefreshCooldownRemaining, armRefreshCooldown } from '../../utils/subscriptionCooldown.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const CADENCES = ['WEEKLY', 'MONTHLY', 'QUARTERLY', 'ANNUAL'];
 const VIEWS = ['active', 'lapsed', 'all'];
@@ -106,7 +107,7 @@ export default withAuth(async function handler(req, res) {
         return res.status(StatusCodes.METHOD_NOT_ALLOWED).end();
     }
   } catch (error) {
-    console.error('Subscriptions error:', error);
+    console.error('Subscriptions error:', describeError(error));
     Sentry.captureException(error);
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Server Error',

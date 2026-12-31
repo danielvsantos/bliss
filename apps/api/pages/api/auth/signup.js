@@ -18,6 +18,7 @@ import {
   INVITE_REQUIRED_BODY,
   SIGNUP_INVITE_REQUIRED,
 } from '../../../services/signupInvite.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default async function handler(req, res) {
   // Apply rate limiting
@@ -272,7 +273,7 @@ export default async function handler(req, res) {
       res.status(StatusCodes.FORBIDDEN).json(INVITE_REQUIRED_BODY);
       return;
     }
-    console.error('Signup error:', error);
+    console.error('Signup error:', describeError(error));
     Sentry.captureException(error);
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Signup failed',

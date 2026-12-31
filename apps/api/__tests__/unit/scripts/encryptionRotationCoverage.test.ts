@@ -29,4 +29,25 @@ describe('encryptionRotationCoverage', () => {
     };
     expect(() => assertCoverageComplete(fakeRegistry)).toThrow(/searchable flag mismatch/);
   });
+
+  it('throws when any review field is dropped from the rotation list (#184, AC6)', () => {
+    const reviewEntries = ROTATION_COVERAGE.filter((e) => e.fields.some((f) => f.sharedSalt));
+    expect(reviewEntries.flatMap((e) => e.fields)).toHaveLength(8);
+    for (const entry of reviewEntries) {
+      const all = entry.fields;
+      for (const field of all) {
+        entry.fields = all.filter((f) => f !== field);
+        try {
+          expect(() => assertCoverageComplete(encryptedFields)).toThrow(`${entry.model}.${field.name}`);
+        } finally {
+          entry.fields = all;
+        }
+      }
+    }
+  });
+
+  it('throws when the sharedSalt flag disagrees with the registry', () => {
+    const fakeRegistry = { ...encryptedFields, StagedImportRow: { ...encryptedFields.StagedImportRow, details: { searchable: false } } };
+    expect(() => assertCoverageComplete(fakeRegistry)).toThrow(/details sharedSalt flag mismatch/);
+  });
 });

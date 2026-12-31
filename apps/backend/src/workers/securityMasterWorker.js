@@ -17,6 +17,7 @@ const {
     getLatestPrice,
     getEtfComposition,
 } = require('../services/twelveDataService');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 const PROFILE_STALE_DAYS = 7;
 /** ETF composition (#79) is refreshed on the same weekly cadence as the profile. */
@@ -72,20 +73,18 @@ async function refreshEtfComposition(symbol, existing, micOpts) {
             // Refused outright (e.g. endpoint not on the Twelve Data plan): wait
             // the usual 7 days instead of asking again every night.
             await securityMasterService.markEtfCompositionAttempt(symbol);
-            logger.warn(`[SecurityMaster] ETF composition unavailable for ${symbol} (HTTP ${composition.status}) — retrying in ${COMPOSITION_STALE_DAYS} days`, {
-                message: composition.message,
-            });
+            logger.warn(`[SecurityMaster] ETF composition unavailable for ${safeSymbol(symbol)} (HTTP ${composition.status}) — retrying in ${COMPOSITION_STALE_DAYS} days`);
             return false;
         }
         if (!composition) {
-            logger.warn(`[SecurityMaster] No ETF composition for ${symbol} — keeping the previous value`);
+            logger.warn(`[SecurityMaster] No ETF composition for ${safeSymbol(symbol)} — keeping the previous value`);
             return false;
         }
         await securityMasterService.upsertEtfComposition(symbol, composition);
-        logger.info(`[SecurityMaster] Stored ETF composition for ${symbol}`, { creditsUsed: composition.creditsUsed ?? null });
+        logger.info(`[SecurityMaster] Stored ETF composition for ${safeSymbol(symbol)}`, { creditsUsed: composition.creditsUsed ?? null });
         return true;
     } catch (error) {
-        logger.error(`[SecurityMaster] Error refreshing ETF composition for ${symbol}`, { error: error.message });
+        logger.error(`[SecurityMaster] Error refreshing ETF composition for ${safeSymbol(symbol)}`, { error: describeError(error) });
         return false;
     }
 }
@@ -104,7 +103,7 @@ async function refreshSymbol(symbol, { forceProfile = false, exchange = null } =
     // Only pass exchange as mic_code if it looks like a valid MIC code
     const validMic = isLikelyMicCode(exchange) ? exchange : null;
     if (exchange && !validMic) {
-        logger.warn(`[SecurityMaster] Skipping invalid mic_code "${exchange}" for ${symbol} — looks like a display name`);
+        logger.warn(`[SecurityMaster] Skipping invalid mic_code "${exchange}" for ${safeSymbol(symbol)} — looks like a display name`);
     }
     const micOpts = validMic ? { micCode: validMic } : {};
 
@@ -126,8 +125,8 @@ async function refreshSymbol(symbol, { forceProfile = false, exchange = null } =
         } catch (error) {
             // If we can't even read the existing row, skip the profile refresh
             // but still try fundamentals. Record the error so the caller sees it.
-            result.profileError = error.message;
-            logger.error(`[SecurityMaster] Error checking profile staleness for ${symbol}`, { error: error.message });
+            result.profileError = String(describeError(error));
+            logger.error(`[SecurityMaster] Error checking profile staleness for ${safeSymbol(symbol)}`, { error: describeError(error) });
         }
     }
 
@@ -158,13 +157,13 @@ async function refreshSymbol(symbol, { forceProfile = false, exchange = null } =
                         data: { exchange: correctExchange },
                     });
                     if (count > 0) {
-                        logger.info(`[SecurityMaster] Self-healed exchange for ${count} portfolio item(s): ${symbol} → ${correctExchange}`);
+                        logger.info(`[SecurityMaster] Self-healed exchange for ${count} portfolio item(s): ${safeSymbol(symbol)} → ${correctExchange}`);
                     }
                 }
             }
         } catch (error) {
-            result.profileError = error.message;
-            logger.error(`[SecurityMaster] Error refreshing profile for ${symbol}`, { error: error.message });
+            result.profileError = String(describeError(error));
+            logger.error(`[SecurityMaster] Error refreshing profile for ${safeSymbol(symbol)}`, { error: describeError(error) });
             Sentry.withScope((scope) => {
                 scope.setTag('worker', 'securityMaster');
                 scope.setTag('phase', 'profile');
@@ -205,8 +204,8 @@ async function refreshSymbol(symbol, { forceProfile = false, exchange = null } =
         await securityMasterService.upsertFundamentals(symbol, { earnings, dividends, quote, isEtf });
         result.fundamentals = true;
     } catch (error) {
-        result.fundamentalsError = error.message;
-        logger.error(`[SecurityMaster] Error refreshing fundamentals for ${symbol}`, { error: error.message });
+        result.fundamentalsError = String(describeError(error));
+        logger.error(`[SecurityMaster] Error refreshing fundamentals for ${safeSymbol(symbol)}`, { error: describeError(error) });
         Sentry.withScope((scope) => {
             scope.setTag('worker', 'securityMaster');
             scope.setTag('phase', 'fundamentals');
@@ -241,7 +240,7 @@ const processSecurityMasterJob = async (job) => {
     const { name, data } = job;
     const startTime = Date.now();
 
-    logger.info(`Starting SecurityMaster job: ${name}`, { jobId: job.id, data });
+    logger.info(`Starting SecurityMaster job: ${name}`, { jobId: job.id, tenantId: data?.tenantId, fields: Object.keys(data || {}) });
 
     try {
         switch (name) {
@@ -252,8 +251,8 @@ const processSecurityMasterJob = async (job) => {
                 const result = await refreshSymbol(symbol, { forceProfile: true, exchange: exchange || null });
                 const duration = Date.now() - startTime;
 
-                logger.info(`[SecurityMaster] Single-symbol refresh complete: ${symbol}`, {
-                    jobId: job.id, ...result, duration: `${duration}ms`,
+                logger.info(`[SecurityMaster] Single-symbol refresh complete: ${safeSymbol(symbol)}`, {
+                    jobId: job.id, profile: result.profile, fundamentals: result.fundamentals, failed: Boolean(result.error), duration: `${duration}ms`,
                 });
                 return { success: !result.error, ...result, duration };
             }
@@ -304,12 +303,12 @@ const processSecurityMasterJob = async (job) => {
                     if (result.profileError) profileErrors++;
                     if (result.fundamentalsError) fundamentalsErrors++;
 
-                    logger.info(`[SecurityMaster] Refreshed ${i + 1}/${holdings.length}: ${symbol}`, {
+                    logger.info(`[SecurityMaster] Refreshed ${i + 1}/${holdings.length}: ${safeSymbol(symbol)}`, {
                         exchange: exchange || undefined,
                         fundamentals: result.fundamentals,
                         profile: result.profile,
-                        profileError: result.profileError || undefined,
-                        fundamentalsError: result.fundamentalsError || undefined,
+                        profileFailed: Boolean(result.profileError),
+                        fundamentalsFailed: Boolean(result.fundamentalsError),
                     });
 
                     // Progress update for monitoring
@@ -375,11 +374,11 @@ const processSecurityMasterJob = async (job) => {
                     if (result.profile) profilesRefreshed++;
                     if (result.error) errors++;
 
-                    logger.info(`[SecurityMaster] Table refresh ${i + 1}/${allSymbols.length}: ${symbol}`, {
+                    logger.info(`[SecurityMaster] Table refresh ${i + 1}/${allSymbols.length}: ${safeSymbol(symbol)}`, {
                         exchange: exchange || undefined,
                         fundamentals: result.fundamentals,
                         profile: result.profile,
-                        error: result.error || undefined,
+                        failed: Boolean(result.error),
                     });
 
                     await job.updateProgress(Math.round(((i + 1) / allSymbols.length) * 100));
@@ -404,8 +403,7 @@ const processSecurityMasterJob = async (job) => {
         logger.error('Error processing SecurityMaster job:', {
             jobId: job.id,
             name,
-            error: error.message,
-            stack: error.stack,
+            error: describeError(error),
             duration: `${Date.now() - startTime}ms`,
         });
         throw error;
@@ -455,7 +453,7 @@ const startSecurityMasterWorker = () => {
         logger.info('SecurityMaster job completed:', {
             jobId: job.id,
             name: job.name,
-            result: job.returnvalue,
+            success: job.returnvalue?.success ?? null,
         });
         // `refresh-tenant-securities` is the terminal job of the Maintenance
         // `security-data` rebuild scope. See `utils/rebuildLock.js`.

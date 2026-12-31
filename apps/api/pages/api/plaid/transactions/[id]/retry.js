@@ -6,6 +6,7 @@ import * as Sentry from '@sentry/nextjs';
 import { produceEvent } from '../../../../../utils/produceEvent.js';
 import { eventOrigin } from '../../../../../utils/eventOrigin.js';
 import { withAuth } from '../../../../../utils/withAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 /**
  * POST /api/plaid/transactions/:id/retry
@@ -84,7 +85,7 @@ export default withAuth(async function handler(req, res) {
     return res.status(StatusCodes.ACCEPTED).json(updated);
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Plaid transaction retry error:', error);
+    console.error('Plaid transaction retry error:', describeError(error));
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Server Error',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

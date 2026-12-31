@@ -11,6 +11,7 @@ import { rateLimiters } from '../../../utils/rateLimit';
 import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../prisma/prisma';
 import { withAuth } from '../../../utils/withAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   await new Promise((resolve, reject) => {
@@ -65,7 +66,7 @@ export default withAuth(async function handler(req, res) {
     return res.status(StatusCodes.OK).json(logs);
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Sync logs error:', error);
+    console.error('Sync logs error:', describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Failed to fetch sync logs',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

@@ -43,6 +43,7 @@ const {
 const { resolveActivity, QUEUES } = require('../config/activityMap');
 const { isFinalAttempt } = require('./workerFailureReporter');
 const logger = require('./logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 /**
  * One round-trip per write. KEYS: activity hash, last-completed hash.
@@ -122,11 +123,11 @@ let lastErrorLogAt = 0;
 /** Per-job progress throttle state: `${queue}:${jobId}` → last write epoch ms. */
 const progressWrites = new Map();
 
-function warnThrottled(message, meta) {
+function warnThrottled(event, meta) {
     const now = Date.now();
     if (now - lastErrorLogAt < 30_000) return;
     lastErrorLogAt = now;
-    logger.warn(message, meta);
+    logger.warn(event, meta);
 }
 
 function isEnabled() {
@@ -153,7 +154,7 @@ function getClient() {
             retryStrategy: (times) => Math.min(times * 500, 10_000),
         });
         client.on('error', (error) => {
-            warnThrottled('[activity] tracker Redis connection error', { error: error?.message });
+            warnThrottled('[activity] tracker Redis connection error', { error: describeError(error) });
         });
     }
     return client;
@@ -193,11 +194,11 @@ function send(tenantId, field, entry, mode, completedAt = '') {
         );
         if (pending && typeof pending.catch === 'function') {
             pending.catch((error) => {
-                warnThrottled('[activity] status write failed (ignored)', { mode, error: error?.message });
+                warnThrottled('[activity] status write failed (ignored)', { mode, error: describeError(error) });
             });
         }
     } catch (error) {
-        warnThrottled('[activity] status write failed (ignored)', { mode, error: error?.message });
+        warnThrottled('[activity] status write failed (ignored)', { mode, error: describeError(error) });
     }
 }
 
@@ -295,7 +296,7 @@ function markQueued(queueName, job) {
         if (!info) return;
         send(job.data.tenantId, fieldFor(queueName, job), buildEntry(queueName, job, info, ACTIVITY_STATES.QUEUED), 'queued');
     } catch (error) {
-        warnThrottled('[activity] markQueued failed (ignored)', { error: error?.message });
+        warnThrottled('[activity] markQueued failed (ignored)', { error: describeError(error) });
     }
 }
 
@@ -305,7 +306,7 @@ function markRunning(queueName, job, progress = null) {
         if (!info) return;
         send(job.data.tenantId, fieldFor(queueName, job), buildEntry(queueName, job, info, ACTIVITY_STATES.RUNNING, { progress }), 'update');
     } catch (error) {
-        warnThrottled('[activity] markRunning failed (ignored)', { error: error?.message });
+        warnThrottled('[activity] markRunning failed (ignored)', { error: describeError(error) });
     }
 }
 
@@ -321,7 +322,7 @@ function writeProgress(queueName, job, value) {
         progressWrites.set(field, now);
         markRunning(queueName, job, progress);
     } catch (error) {
-        warnThrottled('[activity] progress write failed (ignored)', { error: error?.message });
+        warnThrottled('[activity] progress write failed (ignored)', { error: describeError(error) });
     }
 }
 
@@ -341,7 +342,7 @@ function markCompleted(queueName, job) {
         const entry = buildEntry(queueName, job, info, ACTIVITY_STATES.COMPLETED, { progress: 100, fields: { fa: finishedAt } });
         send(job.data.tenantId, field, entry, 'terminal', new Date(finishedAt).toISOString());
     } catch (error) {
-        warnThrottled('[activity] markCompleted failed (ignored)', { error: error?.message });
+        warnThrottled('[activity] markCompleted failed (ignored)', { error: describeError(error) });
     }
 }
 
@@ -360,7 +361,7 @@ function markFailed(queueName, job, error) {
         });
         send(job.data.tenantId, field, entry, 'terminal', '');
     } catch (err) {
-        warnThrottled('[activity] markFailed failed (ignored)', { error: err?.message });
+        warnThrottled('[activity] markFailed failed (ignored)', { error: describeError(err) });
     }
 }
 
@@ -373,7 +374,7 @@ function trackQueue(queue) {
         queue.__activityTracked = true;
         queue.on('waiting', (job) => markQueued(queue.name, job));
     } catch (error) {
-        warnThrottled('[activity] trackQueue failed (ignored)', { error: error?.message });
+        warnThrottled('[activity] trackQueue failed (ignored)', { error: describeError(error) });
     }
     return queue;
 }
@@ -387,7 +388,7 @@ function trackWorker(worker, queueName = worker?.name) {
         worker.on('completed', (job) => markCompleted(queueName, job));
         worker.on('failed', (job, error) => markFailed(queueName, job, error));
     } catch (error) {
-        warnThrottled('[activity] trackWorker failed (ignored)', { error: error?.message });
+        warnThrottled('[activity] trackWorker failed (ignored)', { error: describeError(error) });
     }
     return worker;
 }

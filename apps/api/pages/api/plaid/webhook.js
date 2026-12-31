@@ -35,6 +35,7 @@ import prisma from '../../../prisma/prisma';
 import { produceEvent } from '../../../utils/produceEvent.js';
 import { importJWK, compactVerify } from 'jose';
 import { createHash, timingSafeEqual } from 'crypto';
+import { describeError } from '@bliss/shared/log-safety';
 
 // The signature covers the raw body (`request_body_sha256`), so Next.js must
 // not parse it first (#78 M5).
@@ -146,7 +147,7 @@ async function verifyWebhookSignature(req, rawBody) {
 
     return true;
   } catch (err) {
-    console.warn('[webhook] Signature verification failed:', err.message);
+    console.warn('[webhook] Signature verification failed:', describeError(err));
     return false;
   }
 }
@@ -309,6 +310,6 @@ export default async function handler(req, res) {
   } catch (error) {
     // Response already sent — just log and capture. Never re-throw here.
     Sentry.captureException(error);
-    console.error('[webhook] Error processing webhook after response:', error.message);
+    console.error('[webhook] Error processing webhook after response:', describeError(error));
   }
 }

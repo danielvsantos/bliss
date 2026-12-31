@@ -10,6 +10,7 @@ import {
   serializeIntegration,
   validateUpdateIntegration,
 } from '../../../services/integrations.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 /**
  * Integrations & API tokens (#84) — tenant admin only.
@@ -78,7 +79,7 @@ export default withAuth(async function handler(req, res) {
     return res.status(StatusCodes.OK).json({ integration: serializeIntegration(integration) });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('integrations/[id]: request failed', { message: error?.message });
+    console.error('integrations/[id]: request failed', { error: describeError(error) });
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Internal server error' });
   }
 }, { requireRole: 'admin' });

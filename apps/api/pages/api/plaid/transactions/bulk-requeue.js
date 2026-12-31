@@ -4,6 +4,7 @@ import { rateLimiters } from '../../../../utils/rateLimit.js';
 import { cors } from '../../../../utils/cors.js';
 import * as Sentry from '@sentry/nextjs';
 import { withAuth } from '../../../../utils/withAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 /**
  * POST /api/plaid/transactions/bulk-requeue
@@ -64,7 +65,7 @@ export default withAuth(async function handler(req, res) {
     res.status(StatusCodes.OK).json({ updated: result.count });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Bulk requeue error:', error);
+    console.error('Bulk requeue error:', describeError(error));
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Server Error',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

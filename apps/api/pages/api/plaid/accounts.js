@@ -5,6 +5,7 @@ import { rateLimiters } from '../../../utils/rateLimit';
 import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../prisma/prisma';
 import { withAuth } from '../../../utils/withAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 // Plaid only supports a subset of ISO country codes; same list as create-link-token.js
 const PLAID_SUPPORTED_COUNTRIES = ['US', 'CA', 'GB', 'DE', 'FR', 'ES', 'NL', 'IE', 'IT'];
@@ -37,7 +38,7 @@ export default withAuth(async function handler(req, res) {
         }
     } catch (error) {
         Sentry.captureException(error);
-        console.error('API Error:', error);
+        console.error('API Error:', describeError(error));
         res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
             error: 'Server Error',
             ...(process.env.NODE_ENV === 'development' && { details: error.message }),
@@ -149,7 +150,7 @@ async function handleGet(req, res, user) {
         });
     } catch (error) {
         if (error.response?.data) {
-            console.error('Plaid Accounts Error:', error.response.data);
+            console.error('Plaid Accounts Error:', describeError(error));
         }
         throw error;
     }

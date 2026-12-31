@@ -4,6 +4,7 @@ import { cors } from '../../../utils/cors.js';
 import { rateLimiters } from '../../../utils/rateLimit.js';
 import { requireTrustedOrigin } from '../../../utils/trustedOrigin.js';
 import { refreshSession } from '../../../services/session.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 /**
  * POST /api/auth/refresh (#156)
@@ -42,7 +43,7 @@ export default async function handler(req, res) {
     res.status(StatusCodes.OK).json({ ok: true });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Refresh error:', { message: error?.message });
+    console.error('Refresh error:', { error: describeError(error) });
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Session refresh failed' });
   }
 }

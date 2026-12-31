@@ -10,6 +10,7 @@ const { getRatesForDateRange } = require('../../services/currencyService.js');
 const { pruneItemsPreservingTerms } = require('./income-terms-preserver');
 const { processDebts } = require('./debt-processor');
 const { isDebtItem } = require('../../utils/debtSchedule');
+const { safeSymbol } = require('@bliss/shared/log-safety');
 
 // Categories whose new holdings need SecurityMaster data (stocks & ETFs).
 // `refresh-tenant-securities` is enqueued for them via PORTFOLIO_CHANGES_PROCESSED.
@@ -155,18 +156,18 @@ const reconcilePreviousItem = async (tenantId, itemId, replacement, { pruneEmpty
 
     const toRef = (i) => ({ id: i.id, symbol: i.symbol, accountId: i.accountId, categoryId: i.categoryId });
     if (isClearReplacement(previousItem, replacement)) {
-        logger.info(`[Scoped] Portfolio item ${itemId} (${previousItem.symbol}) was re-keyed to ${replacement.id} (${replacement.symbol}). Pruning orphan.`);
+        logger.info(`[Scoped] Portfolio item ${itemId} (${safeSymbol(previousItem.symbol)}) was re-keyed to ${replacement.id} (${safeSymbol(replacement.symbol)}). Pruning orphan.`);
         await pruneItemsPreservingTerms(prisma, [toRef(previousItem)], [toRef(replacement)]);
         return null;
     }
 
     if (pruneEmpty) {
-        logger.info(`[Delete] Portfolio item ${itemId} (${previousItem.symbol}) has no transactions left after a delete. Pruning it.`);
+        logger.info(`[Delete] Portfolio item ${itemId} (${safeSymbol(previousItem.symbol)}) has no transactions left after a delete. Pruning it.`);
         await pruneItemsPreservingTerms(prisma, [toRef(previousItem)], []);
         return null;
     }
 
-    logger.info(`[Scoped] Portfolio item ${itemId} (${previousItem.symbol}) has no transactions left and no clear replacement. Zeroing it instead of deleting.`);
+    logger.info(`[Scoped] Portfolio item ${itemId} (${safeSymbol(previousItem.symbol)}) has no transactions left and no clear replacement. Zeroing it instead of deleting.`);
     await prisma.portfolioItem.update({ where: { id: itemId }, data: EMPTY_ITEM_STATE });
     return previousItem;
 };
@@ -255,7 +256,7 @@ const handleScopedUpdate = async (tenantId, transactionId, _rebuildMeta, previou
             }
 
             if (!isOrigination) {
-                logger.warn(`[Scoped] Skipping creation for non-originating transaction for new symbol '${assetKey}'.`);
+                logger.warn(`[Scoped] Skipping creation for non-originating transaction for new symbol '${safeSymbol(assetKey)}' (transaction ${transactionId}).`);
             } else {
                 portfolioItem = await prisma.portfolioItem.create({
                     data: {
@@ -404,7 +405,11 @@ const handleScopedUpdate = async (tenantId, transactionId, _rebuildMeta, previou
     if (_rebuildMeta) payload._rebuildMeta = _rebuildMeta;
     Object.assign(payload, origin);
     await enqueueEvent('PORTFOLIO_CHANGES_PROCESSED', payload);
-    logger.info(`[Scoped] Emitted PORTFOLIO_CHANGES_PROCESSED event.`, payload);
+    logger.info(`[Scoped] Emitted PORTFOLIO_CHANGES_PROCESSED event.`, {
+        tenantId,
+        itemCount: payload.portfolioItemIds.length,
+        scopeCount: payload.dateScopes.length,
+    });
 
     return { success: true, affectedItemCount: affectedPortfolioItems.size };
 };
@@ -455,7 +460,11 @@ const handleDeletion = async (tenantId, deleted, _rebuildMeta, origin = {}) => {
     if (_rebuildMeta) payload._rebuildMeta = _rebuildMeta;
     Object.assign(payload, origin);
     await enqueueEvent('PORTFOLIO_CHANGES_PROCESSED', payload);
-    logger.info(`[Delete] Emitted PORTFOLIO_CHANGES_PROCESSED event.`, payload);
+    logger.info(`[Delete] Emitted PORTFOLIO_CHANGES_PROCESSED event.`, {
+        tenantId,
+        itemCount: payload.portfolioItemIds.length,
+        scopeCount: payload.dateScopes.length,
+    });
 
     return { success: true, affectedItemCount: affectedPortfolioItems.size };
 };
@@ -698,7 +707,7 @@ const handleFullRebuild = async (tenantId, institutionId, accountIds, dateScopes
         }
 
         if (!hasOriginationTransaction) {
-            logger.warn(`[Sync] Skipping creation of new portfolio item for symbol '${symbol}' (account ${accountId}) because it has no originating transaction.`);
+            logger.warn(`[Sync] Skipping creation of new portfolio item for symbol '${safeSymbol(symbol)}' (account ${accountId}) because it has no originating transaction.`);
             activeKeys.delete(groupKey); // Un-mark as active if we aren't creating it.
             continue;
         }
@@ -728,7 +737,7 @@ const handleFullRebuild = async (tenantId, institutionId, accountIds, dateScopes
     
     // --- Step 4: Bulk create any new items ---
     if (portfolioItemsToCreate.length > 0) {
-        logger.info(`[Sync] Preparing to create ${portfolioItemsToCreate.length} items. Data:`, JSON.stringify(portfolioItemsToCreate, null, 2));
+        logger.info(`[Sync] Preparing to create ${portfolioItemsToCreate.length} items for tenant ${tenantId}.`);
         await prisma.portfolioItem.createMany({
             // `processingHint` is carried for newSecuritySymbols only — not a column.
             data: portfolioItemsToCreate.map(({ processingHint: _processingHint, ...data }) => data),

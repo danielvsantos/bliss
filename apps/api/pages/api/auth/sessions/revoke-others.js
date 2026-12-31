@@ -4,6 +4,7 @@ import { cors } from '../../../../utils/cors.js';
 import { rateLimiters } from '../../../../utils/rateLimit.js';
 import { requireTrustedOrigin } from '../../../../utils/trustedOrigin.js';
 import { revokeOtherSessions } from '../../../../services/session.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 /**
  * POST /api/auth/sessions/revoke-others (#156) — "Sign out of all other
@@ -42,7 +43,7 @@ export default async function handler(req, res) {
     res.status(StatusCodes.OK).json({ revoked: result.revoked });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Revoke other sessions error:', { message: error?.message });
+    console.error('Revoke other sessions error:', { error: describeError(error) });
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Failed to sign out other devices' });
   }
 }

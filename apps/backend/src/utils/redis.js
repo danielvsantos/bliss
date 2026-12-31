@@ -38,6 +38,7 @@
 
 const Redis = require('ioredis');
 const logger = require('./logger');
+const { describeError } = require('@bliss/shared/log-safety');
 // dotenv loaded in src/index.js — no need to load again here
 
 let redisConnection;
@@ -105,7 +106,7 @@ const initializeRedis = () => {
         });
 
         newConnection.on('error', (err) => {
-            logger.error('Redis connection error:', err);
+            logger.error('Redis connection error:', describeError(err));
             reject(err);
         });
     });

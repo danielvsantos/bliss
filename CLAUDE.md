@@ -84,6 +84,12 @@ Sign-in, sign-up and Google sign-in all go through `startSession()` in `apps/api
 
 Sensitive fields (transaction descriptions, account numbers, Plaid access tokens) are encrypted at rest with AES-256-GCM. Prisma middleware handles encrypt/decrypt transparently. The `@bliss/shared` encryption module is the single implementation.
 
+**Review text (#184):** `PlaidTransaction` (`name`, `merchantName`, `classificationReasoning`, `processingError`) and `StagedImportRow` (`description`, `details`, `rawData`, `updateDiff`) are encrypted with one shared salt (`sharedSalt: true` in `encryptedFields`), so bulk reads stay fast. Consequences: never match on these fields in SQL (read, then compare: `utils/reviewText.js`, `utils/likeMatch.js`), never read or write the two models nested under another one (the extension is top-level only), and use `encryptField()` in any raw-client script. `REVIEW_ENCRYPTION_WRITES=off` is a temporary upgrade switch. Existing rows: `apps/api/scripts/encrypt-review-data.mjs`. See [`docs/guides/upgrade-encrypted-review-data.md`](docs/guides/upgrade-encrypted-review-data.md).
+
+### Logging: never transaction text (#184)
+
+No log line may contain a description, merchant name, raw import row, AI reason or third-party error message, at any level. Use `@bliss/shared/log-safety`: `describeError(err)` instead of `err`, `err.message` or `err.stack`; `safeSymbol(symbol)` for a holding's symbol (it is `<category>:<description>` without a ticker); `throw new SafeError(...)` for our own messages that may be logged or stored. Log ids, counts and codes, never a whole payload. `logSafety.static.test` in each app enforces it.
+
 ## Quick start
 
 ```bash
@@ -107,10 +113,10 @@ Open http://localhost:8080. `./scripts/setup.sh` prompts for an LLM provider (Ge
 
 | Scope | Command | Framework | Notes |
 |-------|---------|-----------|-------|
-| All | `pnpm test` | -- | 6,207 tests |
-| API | `pnpm test:api` | Vitest (ESM) | 2,814 tests (unit + integration) |
-| Backend | `pnpm test:backend` | Jest (CJS) | 1,670 tests (unit + integration) |
-| Frontend | `pnpm test:web` | Vitest + RTL | 1,723 tests |
+| All | `pnpm test` | -- | 6,357 tests |
+| API | `pnpm test:api` | Vitest (ESM) | 2,867 tests (unit + integration) |
+| Backend | `pnpm test:backend` | Jest (CJS) | 1,766 tests (unit + integration) |
+| Frontend | `pnpm test:web` | Vitest + RTL | 1,724 tests |
 
 Coverage thresholds: 70% lines, 70% functions, 60% branches.
 
@@ -245,6 +251,7 @@ Adapter-driven pipeline: detect format -> stage rows -> AI classify -> user revi
 - Deduplication via SHA-256 hash of `(date + description + amount + accountId)`
 - Bliss Native CSV adapter enables direct import without AI classification
 - Batch commit (200 rows/batch) with tag resolution via `resolveTagsByName()`
+- **Row cleanup (#184):** a finished import deletes its resolved rows (`finalizeCommit()`), unresolved ones expire after 30 days (`StagedImport.rowsExpireAt`, daily `cleanup-staged-rows` job at 2 AM UTC)
 
 ### Plaid integration
 
@@ -391,7 +398,7 @@ Nightly refresh (3 AM UTC) of stock **and ETF** fundamentals from Twelve Data:
 | Worker | Queue | Concurrency | Purpose |
 |--------|-------|-------------|---------|
 | `eventSchedulerWorker` | events | 1 | Routes typed events to appropriate queues |
-| `smartImportWorker` | smart-import | 1 | CSV parse, dedup, classify, stage; also dispatches `commit-smart-import` jobs to `commitWorker` |
+| `smartImportWorker` | smart-import | 1 | CSV parse, dedup, classify, stage; `cleanup-staged-rows` (cron 2 AM UTC, #184); also dispatches `commit-smart-import` jobs to `commitWorker` |
 | `plaidSyncWorker` | plaid-sync | 1 | Incremental Plaid transaction fetch |
 | `plaidProcessorWorker` | plaid-processing | 1 | Classify and persist Plaid transactions |
 | `portfolioWorker` | portfolio | 5 | FIFO lots, PnL, valuation, cash holdings, **nightly revaluation (4 AM UTC)** |
@@ -421,6 +428,7 @@ All services read from a single `.env` file at the repo root. Run `./scripts/set
 - Currency / FX rates: `CURRENCY_PROVIDER` (`TWELVE_DATA` default | `CURRENCYLAYER`). Twelve Data reuses `TWELVE_DATA_API_KEY`; `CURRENCYLAYER_API_KEY` is optional/legacy, only needed when `CURRENCY_PROVIDER=CURRENCYLAYER`
 - Storage: `STORAGE_BACKEND`, `LOCAL_STORAGE_DIR`, `GCS_BUCKET_NAME`, `GCS_SERVICE_ACCOUNT_JSON`
 - Key rotation: `ENCRYPTION_SECRET_PREVIOUS`, `JWT_SECRET_PREVIOUS`
+- Upgrade switch (#184, temporary): `REVIEW_ENCRYPTION_WRITES` (`off` = store new review text readable), on both API and backend
 - Observability: `SENTRY_DSN`, `SENTRY_ORG`, `SENTRY_PROJECT`
 
 Integration tokens (#84) need **no** environment variables — admins create them in Settings → Integrations. The MCP server (#89) needs none either; `MCP_LOOPBACK_URL` is an optional override for hosts where the API can't reach itself on `127.0.0.1:$PORT`, and `OAUTH_ISSUER_URL` / `OAUTH_ALLOWED_REDIRECT_HOSTS` optionally tune its OAuth server.

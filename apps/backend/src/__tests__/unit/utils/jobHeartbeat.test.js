@@ -124,7 +124,7 @@ describe('createHeartbeat()', () => {
       await expect(heartbeat()).rejects.toThrow('Redis connection lost');
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining('analyticsWorker'),
-        expect.objectContaining({ jobId: 'job-3', error: 'Redis connection lost' })
+        expect.objectContaining({ jobId: 'job-3', error: expect.objectContaining({ name: 'Error' }) })
       );
     });
   });

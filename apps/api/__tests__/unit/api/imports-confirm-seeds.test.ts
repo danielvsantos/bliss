@@ -27,7 +27,7 @@ const { mockPrisma } = vi.hoisted(() => ({
   mockPrisma: {
     stagedImport: { findFirst: vi.fn() },
     category: { findMany: vi.fn() },
-    stagedImportRow: { updateMany: vi.fn() },
+    stagedImportRow: { findMany: vi.fn(), updateMany: vi.fn() },
   },
 }));
 
@@ -57,7 +57,12 @@ describe('POST /api/imports/[id]/confirm-seeds', () => {
   it('confirms seeds and returns count', async () => {
     mockPrisma.stagedImport.findFirst.mockResolvedValue({ id: 'import-1' });
     mockPrisma.category.findMany.mockResolvedValue([{ id: 5 }]);
-    mockPrisma.stagedImportRow.updateMany.mockResolvedValue({ count: 3 });
+    mockPrisma.stagedImportRow.findMany.mockResolvedValue([
+      { id: 'r1', description: 'Coffee' },
+      { id: 'r2', description: 'coffee' }, // exact match only
+      { id: 'r3', description: null },
+    ]);
+    mockPrisma.stagedImportRow.updateMany.mockResolvedValue({ count: 1 });
 
     const req = makeReq({
       query: { id: 'import-1' },
@@ -68,7 +73,10 @@ describe('POST /api/imports/[id]/confirm-seeds', () => {
     await handler(req as NextApiRequest, res as unknown as NextApiResponse);
 
     expect(res._status).toBe(200);
-    expect(res._body.confirmed).toBeGreaterThanOrEqual(0);
+    expect(res._body.confirmed).toBe(1);
+    expect(mockPrisma.stagedImportRow.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { stagedImportId: 'import-1', id: { in: ['r1'] }, status: { in: ['PENDING', 'CONFIRMED'] } },
+    }));
   });
 
   it('returns 400 when seeds is empty', async () => {

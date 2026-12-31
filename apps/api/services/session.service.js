@@ -10,6 +10,7 @@ import {
   setAuthCookie,
   setRefreshCookie,
 } from '../utils/cookieUtils.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 /**
  * Session lifecycle (#156): short access JWT + rotating refresh token.
@@ -142,7 +143,7 @@ export function pruneUserSessions(tenantId, userId, now = new Date()) {
         ],
       },
     })
-    .catch((err) => console.warn('session: prune failed', { message: err?.message }));
+    .catch((err) => console.warn('session: prune failed', { error: describeError(err) }));
 }
 
 /**

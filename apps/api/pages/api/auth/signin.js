@@ -7,6 +7,7 @@ import { rateLimiters } from '../../../utils/rateLimit.js';
 import { normalizeEmail } from '../../../utils/normalizeEmail.js';
 import { startSession } from '../../../services/session.service.js';
 import { requireTrustedOrigin } from '../../../utils/trustedOrigin.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 // Simple email validation regex
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -113,7 +114,7 @@ export default async function handler(req, res) {
     return;
 
   } catch (error) {
-    console.error('Signin error:', error);
+    console.error('Signin error:', describeError(error));
     Sentry.captureException(error);
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Authentication failed',

@@ -5,6 +5,7 @@ import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../prisma/prisma';
 import { withAuth } from '../../../utils/withAuth.js';
 import { produceEvent } from '../../../utils/produceEvent.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
     // Rate Limiting
@@ -39,7 +40,7 @@ export default withAuth(async function handler(req, res) {
         }
     } catch (error) {
         Sentry.captureException(error);
-        console.error('API Error:', error);
+        console.error('API Error:', describeError(error));
         res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
             error: 'Server Error',
             ...(process.env.NODE_ENV === 'development' && { details: error.message }),
@@ -160,7 +161,7 @@ async function handlePatch(req, res, user) {
             plaidItemId: id,
             source: 'RECONNECT_SYNC',
         }).catch((err) => {
-            console.error('[items] Failed to trigger post-reconnect sync:', err.message);
+            console.error('[items] Failed to trigger post-reconnect sync:', describeError(err));
         });
     }
 

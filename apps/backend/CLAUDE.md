@@ -79,7 +79,7 @@ The API layer dispatches events via `POST /api/events`. The `eventSchedulerWorke
 | Worker | Queue | Concurrency | Lock duration | Key job types |
 |--------|-------|-------------|---------------|---------------|
 | `eventSchedulerWorker` | event-scheduler | 1 | default | Routes events to queues |
-| `smartImportWorker` | smart-import | 1 | 600s | `process-smart-import`, `commit-smart-import` (commit logic in `commitWorker.js`, loaded lazily) |
+| `smartImportWorker` | smart-import | 1 | 600s | `process-smart-import`, `commit-smart-import` (commit logic in `commitWorker.js`, loaded lazily), `cleanup-staged-rows` (cron 2AM UTC + at start, #184) |
 | `plaidSyncWorker` | plaid-sync | default | default | `plaid-sync-job`, `ENABLE_BANKING_SYNC(_ALL)`, `ETORO_SYNC` / `ETORO_SYNC_ALL` (eToro copies, #143, cron 3:30 AM UTC; `workers/handlers/etoroSync.js`) |
 | `plaidProcessorWorker` | plaid-processor | 1 | 600s | `process-plaid-transactions` |
 | `portfolioWorker` | portfolio | 5 | 300s | `process-portfolio-changes`, `process-cash-holdings`, `recalculate-portfolio-item`, `recalculate-portfolio-items`, `process-simple-liability`, `process-amortizing-loan`, `value-portfolio-items`, `value-all-assets`, `generate-portfolio-valuation`, `revalue-all-tenants` (cron 4AM UTC) |
@@ -248,9 +248,11 @@ Winston-based structured logging:
 ```javascript
 const logger = require('./utils/logger');
 logger.info('Event enqueued', { tenantId, jobName });
-logger.warn('Falling back to next classification tier', { description });
-logger.error('Classification failed', { error: err.message, stack: err.stack });
+logger.warn('Falling back to next classification tier', { tenantId });
+logger.error('Classification failed', { error: describeError(err) }); // @bliss/shared/log-safety
 ```
+
+**Never log a description, merchant, raw row, bare `symbol`, `err.message` or a whole payload (#184)**: see the root `CLAUDE.md`; `__tests__/unit/logSafety.static.test.js` fails otherwise.
 
 JSON format with timestamps. Console-only transport (writes to stdout for the platform's log collector to capture). Level configurable via `LOG_LEVEL` env var. Never add file transports — container PaaS platforms capture stdout, and unrotated file transports silently fill the ephemeral disk and cause Winston to swallow logs after a few days.
 

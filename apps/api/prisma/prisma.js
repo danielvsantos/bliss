@@ -1,12 +1,23 @@
 import { PrismaClient } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
-import { encrypt, decrypt, encryptedFields } from '../utils/encryption.js';
+import { encryptField, decryptField, encryptedFields } from '../utils/encryption.js';
 import { withPoolDefaults, API_DEFAULT_CONNECTION_LIMIT } from '../utils/databaseUrl.js';
 
 // Bounded pool (#135): an explicit connection_limit in DATABASE_URL wins.
 const databaseUrl = withPoolDefaults(process.env.DATABASE_URL, {
   connectionLimit: API_DEFAULT_CONNECTION_LIMIT,
 });
+
+const DECRYPTED_OPERATIONS = new Set(['findUnique', 'findFirst', 'findMany', 'create', 'update', 'upsert']);
+
+/** Encrypts the registered fields of a create/update payload in place. */
+function encryptRecord(data, fields) {
+  if (!data) return data;
+  for (const [field, config] of Object.entries(fields)) {
+    if (data[field]) data[field] = encryptField(data[field], config);
+  }
+  return data;
+}
 
 // Prisma 6 removed $use() middleware — use $extends with $allOperations instead.
 // We combine encryption + validation into a single extension to preserve the
@@ -19,64 +30,29 @@ const prisma = new PrismaClient(
       async $allOperations({ model, operation, args, query }) {
 
         // ───── 1. Encryption (pre-query) ─────────────────────────────────────
-        if (encryptedFields[model]) {
-          const fieldsToEncrypt = encryptedFields[model];
-
-          if (operation === 'create' || operation === 'update') {
-            if (args.data) {
-              for (const [field, config] of Object.entries(fieldsToEncrypt)) {
-                if (args.data[field]) {
-                  args.data[field] = encrypt(args.data[field], config.searchable);
-                }
-              }
-            }
+        // Top-level reads and writes only: a model with encrypted fields that is
+        // read or written nested under another one is NOT handled here. No query
+        // does that for PlaidTransaction or StagedImportRow (#184); keep it so.
+        const fields = encryptedFields[model];
+        if (fields) {
+          if (operation === 'create' || operation === 'update' || operation === 'updateMany') {
+            encryptRecord(args.data, fields);
           }
 
           if (operation === 'upsert') {
-            if (args.create) {
-              for (const [field, config] of Object.entries(fieldsToEncrypt)) {
-                if (args.create[field]) {
-                  args.create[field] = encrypt(args.create[field], config.searchable);
-                }
-              }
-            }
-            if (args.update) {
-              for (const [field, config] of Object.entries(fieldsToEncrypt)) {
-                if (args.update[field]) {
-                  args.update[field] = encrypt(args.update[field], config.searchable);
-                }
-              }
-            }
+            encryptRecord(args.create, fields);
+            encryptRecord(args.update, fields);
           }
 
-          if (operation === 'createMany') {
-            if (Array.isArray(args.data)) {
-              args.data = args.data.map(record => {
-                const updated = { ...record };
-                for (const [field, config] of Object.entries(fieldsToEncrypt)) {
-                  if (updated[field]) {
-                    updated[field] = encrypt(updated[field], config.searchable);
-                  }
-                }
-                return updated;
-              });
-            }
-          }
-
-          if (operation === 'updateMany') {
-            if (args.data) {
-              for (const [field, config] of Object.entries(fieldsToEncrypt)) {
-                if (args.data[field]) {
-                  args.data[field] = encrypt(args.data[field], config.searchable);
-                }
-              }
-            }
+          if (operation === 'createMany' && args.data) {
+            const records = Array.isArray(args.data) ? args.data : [args.data];
+            args.data = records.map((record) => encryptRecord({ ...record }, fields));
           }
 
           if (args.where) {
-            for (const [field, config] of Object.entries(fieldsToEncrypt)) {
+            for (const [field, config] of Object.entries(fields)) {
               if (args.where[field] && config.searchable) {
-                args.where[field] = encrypt(args.where[field], true);
+                args.where[field] = encryptField(args.where[field], config);
               }
             }
           }
@@ -223,25 +199,10 @@ const prisma = new PrismaClient(
         const result = await query(args);
 
         // ───── 4. Decryption (post-query) ─────────────────────────────────────
-        if (encryptedFields[model]) {
-          const fieldsToDecrypt = Object.keys(encryptedFields[model]);
-
-          if (operation === 'findUnique' || operation === 'findFirst' || operation === 'findMany' ||
-              operation === 'create' || operation === 'update' || operation === 'upsert') {
-            if (Array.isArray(result)) {
-              for (const item of result) {
-                for (const field of fieldsToDecrypt) {
-                  if (item[field]) {
-                    item[field] = decrypt(item[field]);
-                  }
-                }
-              }
-            } else if (result) {
-              for (const field of fieldsToDecrypt) {
-                if (result[field]) {
-                  result[field] = decrypt(result[field]);
-                }
-              }
+        if (fields && DECRYPTED_OPERATIONS.has(operation) && result) {
+          for (const record of Array.isArray(result) ? result : [result]) {
+            for (const [field, config] of Object.entries(fields)) {
+              if (record[field]) record[field] = decryptField(record[field], config);
             }
           }
         }

@@ -16,6 +16,7 @@ import {
   loadCredentialsView,
   reverifyCredentials,
 } from '../../../../services/enableBankingCredentials.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   await new Promise((resolve, reject) => {
@@ -36,7 +37,7 @@ export default withAuth(async function handler(req, res) {
   } catch (error) {
     if (error instanceof CredentialError) return res.status(error.status).json(error.body);
     Sentry.captureException(error);
-    console.error('[enablebanking/credentials/verify] failed:', error.message);
+    console.error('[enablebanking/credentials/verify] failed:', describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Server Error' });
   }
 }, { requireRole: 'admin' });

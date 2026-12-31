@@ -13,6 +13,7 @@ const { createHeartbeat } = require('../utils/jobHeartbeat');
 const { maybeReleaseRebuildLock } = require('../utils/rebuildLock');
 
 const prisma = require('../../prisma/prisma.js');
+const { describeError } = require('@bliss/shared/log-safety');
 
 // --- Enhanced Analytics Calculation Logic ---
 
@@ -649,8 +650,7 @@ const processAnalyticsJob = async (job, token) => {
     } catch (error) {
         logger.error('Error processing analytics update:', {
             jobId: job.id,
-            error: error.message,
-            stack: error.stack,
+            error: describeError(error),
             duration: `${Date.now() - startTime}ms`
         });
         throw error;
@@ -677,7 +677,7 @@ const startAnalyticsWorker = () => {
     worker.on('completed', async (job) => {
       logger.info('Analytics job completed successfully:', {
         jobId: job.id,
-        result: job.returnvalue
+        success: job.returnvalue?.success ?? null,
       });
       // Release the single-flight rebuild lock if this job was the
       // terminal step of a manual rebuild chain (full-analytics or

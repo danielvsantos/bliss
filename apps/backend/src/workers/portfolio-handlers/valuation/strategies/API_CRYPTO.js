@@ -2,6 +2,7 @@ const { Decimal } = require('@prisma/client/runtime/library');
 const logger = require('../../../../utils/logger');
 const prisma = require('../../../../../prisma/prisma.js');
 const { getHistoricalCryptoPrice } = require('../../../../services/cryptoService');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 const getPrice = async (portfolioItem, targetDate, priceCaches) => {
     const targetDateStr = targetDate.toISOString().split('T')[0];
@@ -75,7 +76,7 @@ const getPrice = async (portfolioItem, targetDate, priceCaches) => {
             update: { noData: true },
         });
     } catch (err) {
-        logger.warn(`[API_CRYPTO] Failed to save no-data sentinel for ${portfolioItem.symbol} on ${targetDateStr}: ${err.message}`);
+        logger.warn(`[API_CRYPTO] Failed to save no-data sentinel for ${safeSymbol(portfolioItem.symbol)} on ${targetDateStr}: ${describeError(err)}`);
     }
     dbPriceMap.set(targetDateStr, { noData: true });
 

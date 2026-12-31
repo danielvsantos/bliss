@@ -104,7 +104,7 @@ describe('workerHeartbeat', () => {
 
       expect(logger.warn).toHaveBeenCalledWith(
         '[runtime] worker heartbeat write failed',
-        { error: 'Redis down' },
+        { error: expect.objectContaining({ name: 'Error' }) },
       );
     });
   });

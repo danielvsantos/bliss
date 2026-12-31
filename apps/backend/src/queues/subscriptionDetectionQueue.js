@@ -2,6 +2,7 @@ const { Queue } = require('bullmq');
 const { getRedisConnection } = require('../utils/redis');
 const { trackQueue } = require('../utils/activityTracker');
 const logger = require('../utils/logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const SUBSCRIPTION_DETECTION_QUEUE_NAME = 'subscription-detection';
 
@@ -30,11 +31,11 @@ const getSubscriptionDetectionQueue = () => {
         trackQueue(subscriptionDetectionQueueInstance);
 
         subscriptionDetectionQueueInstance.on('error', (error) => {
-            logger.error('Subscription detection queue error:', { error: error.message });
+            logger.error('Subscription detection queue error:', { error: describeError(error) });
         });
 
         subscriptionDetectionQueueInstance.on('failed', (job, error) => {
-            logger.error('Subscription detection job failed:', { jobId: job?.id, name: job?.name, error: error.message });
+            logger.error('Subscription detection job failed:', { jobId: job?.id, name: job?.name, error: describeError(error) });
         });
 
         subscriptionDetectionQueueInstance.on('completed', (job) => {

@@ -2,6 +2,7 @@ const logger = require('../../../utils/logger');
 const prisma = require('../../../../prisma/prisma.js');
 const path = require('path');
 const fs = require('fs');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 // --- Strategy Loader ---
 const strategies = {};
@@ -94,7 +95,7 @@ const createPriceFinder = async (portfolioItem) => {
         const strategy = strategies[hint];
 
         if (!strategy) {
-            logger.warn(`No pricing strategy found for hint: '${hint}' on portfolio item: ${portfolioItem.symbol}`);
+            logger.warn(`No pricing strategy found for hint: '${hint}' on portfolio item: ${safeSymbol(portfolioItem.symbol)}`);
             return null;
         }
 
@@ -102,8 +103,7 @@ const createPriceFinder = async (portfolioItem) => {
             return await strategy.getPrice(portfolioItem, targetDate, priceCaches);
         } catch (error) {
             logger.error(`Error executing pricing strategy '${hint}' for item ${portfolioItem.id}`, {
-                message: error.message,
-                stack: error.stack,
+                error: describeError(error),
             });
             return null;
         }

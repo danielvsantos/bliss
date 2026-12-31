@@ -3,6 +3,7 @@ const axios = require('axios');
 const prisma = require('../../prisma/prisma');
 const logger = require('../utils/logger');
 const twelveDataService = require('./twelveDataService');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const CURRENCYLAYER_API_KEY = process.env.CURRENCYLAYER_API_KEY;
 const CURRENCYLAYER_BASE_URL = "https://api.currencylayer.com/historical";
@@ -62,14 +63,14 @@ async function fetchCurrencyLayerRate(date, currencyFrom, currencyTo) {
     const data = response.data;
 
     if (!data.success || !data.quotes) {
-      logger.error('[CurrencyService] CurrencyLayer API call was not successful or returned no quotes.', { responseData: data });
+      logger.error('[CurrencyService] CurrencyLayer API call was not successful or returned no quotes.', { code: data.error?.code ?? null });
       return null;
     }
 
     return data.quotes[`${currencyFrom}${currencyTo}`];
 
   } catch (e) {
-    logger.error(`[CurrencyService] API error for ${currencyFrom}->${currencyTo} on ${date}: ${e.message}`);
+    logger.error(`[CurrencyService] API error for ${currencyFrom}->${currencyTo} on ${date}: ${describeError(e)}`);
     return null;
   }
 }
@@ -225,12 +226,11 @@ async function getRatesForDateRange(startDate, endDate, currencyFrom, currencyTo
         logger.info(`[CurrencyService] Found ${rateMap.size} rates in the database for the given range.`);
         return rateMap;
     } catch (error) {
-        logger.error(`[CurrencyService] Error bulk fetching currency rates: ${error.message}`, {
+        logger.error(`[CurrencyService] Error bulk fetching currency rates: ${describeError(error)}`, {
             startDate,
             endDate,
             currencyFrom,
             currencyTo,
-            stack: error.stack,
         });
         return new Map(); // Return an empty map on error
     }

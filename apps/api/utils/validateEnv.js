@@ -105,6 +105,17 @@ export function validateEnv() {
     );
   }
 
+  // ─── Review text encryption (#184) ───────────────────────────────────────
+  const reviewWrites = (process.env.REVIEW_ENCRYPTION_WRITES ?? '').trim().toLowerCase();
+  if (reviewWrites === 'off') {
+    warnings.push(
+      'REVIEW_ENCRYPTION_WRITES=off — new bank-sync and import review rows are stored readable. ' +
+        'Remove it once every instance runs this version (docs/guides/upgrade-encrypted-review-data.md).'
+    );
+  } else if (reviewWrites && reviewWrites !== 'on') {
+    warnings.push(`REVIEW_ENCRYPTION_WRITES="${process.env.REVIEW_ENCRYPTION_WRITES}" is not "on" or "off" — encryption stays on`);
+  }
+
   // ─── Report ──────────────────────────────────────────────────────────────
   for (const w of warnings) {
     console.warn(`[env] ${w}`);

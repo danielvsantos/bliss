@@ -3,6 +3,7 @@ const ExcelJS = require('exceljs');
 const prisma = require('../../prisma/prisma');
 const logger = require('../utils/logger');
 const { getRedisConnection } = require('../utils/redis');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const ADAPTER_CACHE_TTL = 300; // 5 minutes
 
@@ -35,7 +36,7 @@ async function getAdaptersForTenant(tenantId) {
       return JSON.parse(cached);
     }
   } catch (err) {
-    logger.warn(`Redis cache read failed for adapters: ${err.message}`);
+    logger.warn(`Redis cache read failed for adapters: ${describeError(err)}`);
   }
 
   // Cache miss — query DB
@@ -56,7 +57,7 @@ async function getAdaptersForTenant(tenantId) {
   try {
     await redis.set(cacheKey, JSON.stringify(sorted), 'EX', ADAPTER_CACHE_TTL);
   } catch (err) {
-    logger.warn(`Redis cache write failed for adapters: ${err.message}`);
+    logger.warn(`Redis cache write failed for adapters: ${describeError(err)}`);
   }
 
   return sorted;
@@ -88,7 +89,7 @@ async function invalidateAdapterCache(tenantId) {
     await redis.del(`adapters:${tenantId}`);
     logger.info(`Adapter cache invalidated for tenant ${tenantId}`);
   } catch (err) {
-    logger.warn(`Failed to invalidate adapter cache: ${err.message}`);
+    logger.warn(`Failed to invalidate adapter cache: ${describeError(err)}`);
   }
 }
 

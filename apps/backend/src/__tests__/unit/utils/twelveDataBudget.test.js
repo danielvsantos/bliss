@@ -103,7 +103,7 @@ describe('twelveDataBudget', () => {
       }
 
       expect(fallbackWarnings()).toHaveLength(1);
-      expect(fallbackWarnings()[0][1]).toMatchObject({ fallbackLimit: 94, error: 'Command timed out' });
+      expect(fallbackWarnings()[0][1]).toMatchObject({ fallbackLimit: 94, error: { name: 'Error' } });
       expect(redis.tdBudgetAcquire).toHaveBeenCalledTimes(1);
     });
 

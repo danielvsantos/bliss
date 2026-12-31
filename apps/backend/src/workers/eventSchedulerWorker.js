@@ -12,6 +12,7 @@ const { enqueueTenantSecuritiesRefresh } = require('../queues/securityMasterQueu
 const { scheduleDebouncedJob, mergers } = require('../services/debounceService');
 const { reportWorkerFailure } = require('../utils/workerFailureReporter');
 const { trackWorker, carryOrigin } = require('../utils/activityTracker');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 const DEBOUNCE_DELAY_SECONDS = 5; // 5 seconds
 
@@ -365,11 +366,11 @@ const processEventJob = async (job) => {
                             removeOnFail: { age: 30 * 24 * 3600 },
                         } : {});
                         logger.info(`[Event] Enqueued refresh-tenant-securities for tenant ${tenantId}`, {
-                            newSecuritySymbols: newSecuritySymbols || [],
+                            newSecuritySymbols: (newSecuritySymbols || []).map(safeSymbol),
                             fromRebuild: isFullPortfolioRebuild,
                         });
                     } catch (err) {
-                        logger.error(`[Event] Failed to enqueue refresh-tenant-securities for tenant ${tenantId}`, { error: err.message });
+                        logger.error(`[Event] Failed to enqueue refresh-tenant-securities for tenant ${tenantId}`, { error: describeError(err) });
                     }
                 }
 
@@ -752,7 +753,7 @@ const processEventJob = async (job) => {
                 logger.warn(`Unknown event job name: ${name}`);
         }
     } catch (error) {
-        logger.error(`Error processing event ${name} for job ${job.id}:`, { message: error.message, stack: error.stack, jobData: job.data });
+        logger.error(`Error processing event ${name} for job ${job.id}:`, { error: describeError(error), tenantId: job.data?.tenantId });
         throw error;
     }
 };

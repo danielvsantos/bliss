@@ -1,4 +1,5 @@
 const logger = require('../../utils/logger');
+const { safeSymbol } = require('@bliss/shared/log-safety');
 
 // Notes stamped on ManualAssetValue rows derived from buy transactions
 // (`seedManualAssetValues` in process-portfolio-changes.js). Anything else is
@@ -116,7 +117,7 @@ async function preserveTermsBeforePrune(tx, orphans, newItems = []) {
                 await tx.incomeTerms.update({ where: { id: income.id }, data: { assetId: target.id } });
             } else if (income) {
                 await detachIncome();
-                logger.info(`[Sync] Detached income terms ${income.id} from pruned item ${o.id} (${o.symbol}); target ${target.id} already has its own.`);
+                logger.info(`[Sync] Detached income terms ${income.id} from pruned item ${o.id} (${safeSymbol(o.symbol)}); target ${target.id} already has its own.`);
             }
             if (debt && !targetHasDebt.has(target.id)) {
                 await tx.debtTerms.update({ where: { id: debt.id }, data: { assetId: target.id } });
@@ -134,10 +135,10 @@ async function preserveTermsBeforePrune(tx, orphans, newItems = []) {
                 });
             }
             moved += 1;
-            logger.info(`[Sync] Moved terms, override and manual values from pruned item ${o.id} (${o.symbol}) to new item ${target.id} (${target.symbol}).`);
+            logger.info(`[Sync] Moved terms, override and manual values from pruned item ${o.id} (${safeSymbol(o.symbol)}) to new item ${target.id} (${safeSymbol(target.symbol)}).`);
         } else if (income) {
             await detachIncome();
-            logger.info(`[Sync] Detached income terms ${income.id} from pruned item ${o.id} (${o.symbol}); ${candidates.length} candidate(s).`);
+            logger.info(`[Sync] Detached income terms ${income.id} from pruned item ${o.id} (${safeSymbol(o.symbol)}); ${candidates.length} candidate(s).`);
         }
     }
     return { moved, detached };

@@ -1,6 +1,7 @@
 const { getRedisConnection } = require('./redis');
 const { getRuntimeInfo } = require('./runtimeInfo');
 const logger = require('./logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 /**
  * Worker runtime heartbeat.
@@ -59,7 +60,7 @@ function startWorkerHeartbeat() {
 
   const beat = () => {
     writeHeartbeat().catch((error) => {
-      logger.warn('[runtime] worker heartbeat write failed', { error: error.message });
+      logger.warn('[runtime] worker heartbeat write failed', { error: describeError(error) });
     });
   };
 

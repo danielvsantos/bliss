@@ -16,6 +16,7 @@ import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../../prisma/prisma';
 import { DEFAULT_CATEGORIES } from '../../../../lib/defaultCategories';
 import { isAdminAuthorized as isAdminAuthorizedShared } from '../../../../utils/adminAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const ALLOWED_PORTFOLIO_STRATEGIES = [
   'TICKER',
@@ -83,7 +84,7 @@ export default async function handler(req, res) {
       return res.status(StatusCodes.OK).json(result);
     } catch (error) {
       Sentry.captureException(error);
-      console.error('[admin/default-categories] GET failed:', error.message);
+      console.error('[admin/default-categories] GET failed:', describeError(error));
       return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
         error: 'Failed to fetch default categories',
         ...(process.env.NODE_ENV === 'development' && { details: error.message }),
@@ -158,7 +159,7 @@ export default async function handler(req, res) {
       });
     } catch (error) {
       Sentry.captureException(error);
-      console.error('[admin/default-categories] POST failed:', error.message);
+      console.error('[admin/default-categories] POST failed:', describeError(error));
       return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
         error: 'Failed to provision category',
         ...(process.env.NODE_ENV === 'development' && { details: error.message }),

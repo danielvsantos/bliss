@@ -7,6 +7,7 @@ import { StatusCodes } from 'http-status-codes';
 import * as Sentry from '@sentry/nextjs';
 import { rateLimiters } from './rateLimit.js';
 import { EtoroServiceError } from '../services/etoro.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export function applyEtoroRateLimit(req, res) {
   return new Promise((resolve, reject) => {
@@ -21,7 +22,7 @@ export function applyEtoroRateLimit(req, res) {
 export function sendEtoroError(res, error, label) {
   if (error instanceof EtoroServiceError) return res.status(error.status).json(error.body);
   Sentry.captureException(error);
-  console.error(`[etoro/${label}] failed:`, error.message);
+  console.error(`[etoro/${label}] failed:`, describeError(error));
   return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Server Error' });
 }
 

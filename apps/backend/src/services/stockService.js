@@ -2,6 +2,7 @@ const axios = require('axios');
 const logger = require('../utils/logger');
 const { Decimal } = require('@prisma/client/runtime/library');
 const twelveDataService = require('./twelveDataService');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 const STOCK_PROVIDER = process.env.STOCK_PROVIDER || 'ALPHA_VANTAGE';
 const ALPHA_VANTAGE_API_KEY = process.env.NEXT_PUBLIC_ALPHA_VANTAGE_API_KEY;
@@ -33,7 +34,7 @@ async function getHistoricalStockPrice(symbol, date, { exchange, currency } = {}
     const url = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${symbol}&apikey=${ALPHA_VANTAGE_API_KEY}&outputsize=full`;
 
     await sleep(AV_THROTTLE_MS);
-    logger.info(`[StockService] Calling Alpha Vantage API for ${symbol}`); // never log the URL: it carries the API key (#78 L3)
+    logger.info(`[StockService] Calling Alpha Vantage API for ${safeSymbol(symbol)}`); // never log the URL: it carries the API key (#78 L3)
 
     try {
         const response = await axios.get(url, { timeout: 10000 });
@@ -41,9 +42,9 @@ async function getHistoricalStockPrice(symbol, date, { exchange, currency } = {}
 
         if (!timeSeries) {
             if (response.data.Note) {
-                 logger.warn(`[StockService] Alpha Vantage API limit likely reached for ${symbol}.`, { note: response.data.Note });
+                 logger.warn(`[StockService] Alpha Vantage API limit likely reached for ${safeSymbol(symbol)}.`);
             } else {
-                 logger.warn(`[StockService] Invalid or empty time series data from Alpha Vantage for ${symbol}.`, { responseData: response.data });
+                 logger.warn(`[StockService] Invalid or empty time series data from Alpha Vantage for ${safeSymbol(symbol)}.`);
             }
             return null;
         }
@@ -55,21 +56,21 @@ async function getHistoricalStockPrice(symbol, date, { exchange, currency } = {}
 
             if (timeSeries[formattedDate]) {
                 const closePrice = parseFloat(timeSeries[formattedDate]['4. close']);
-                logger.info(`[StockService] Fetched price for ${symbol} on ${formattedDate}: ${closePrice}`);
+                logger.info(`[StockService] Fetched price for ${safeSymbol(symbol)} on ${formattedDate}: ${closePrice}`);
                 return { price: new Decimal(closePrice), source: 'API:AlphaVantage' };
             }
         }
 
-        logger.warn(`[StockService] No data found for ${symbol} on or before ${date.toISOString().split('T')[0]}.`);
+        logger.warn(`[StockService] No data found for ${safeSymbol(symbol)} on or before ${date.toISOString().split('T')[0]}.`);
         return null;
 
     } catch (error) {
         if (axios.isCancel(error)) {
-            logger.error(`[StockService] Alpha Vantage request timed out for ${symbol}.`);
+            logger.error(`[StockService] Alpha Vantage request timed out for ${safeSymbol(symbol)}.`);
         } else if (error.response && error.response.data && error.response.data.Note) {
-             logger.warn(`[StockService] Alpha Vantage API limit likely reached for ${symbol}.`, { note: error.response.data.Note });
+             logger.warn(`[StockService] Alpha Vantage API limit likely reached for ${safeSymbol(symbol)}.`);
         } else {
-            logger.error(`[StockService] Error fetching data from Alpha Vantage for ${symbol}`, { error: error.message });
+            logger.error(`[StockService] Error fetching data from Alpha Vantage for ${safeSymbol(symbol)}`, { error: describeError(error) });
         }
         return null;
     }
@@ -94,7 +95,7 @@ async function getLatestStockPrice(symbol, { exchange } = {}) {
         return null;
     }
 
-    logger.info(`[StockService] Fetching latest price for ${symbol}`);
+    logger.info(`[StockService] Fetching latest price for ${safeSymbol(symbol)}`);
     const url = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${symbol}&apikey=${ALPHA_VANTAGE_API_KEY}`;
 
     await sleep(AV_THROTTLE_MS);
@@ -104,22 +105,22 @@ async function getLatestStockPrice(symbol, { exchange } = {}) {
 
         if (quote && quote['05. price']) {
             const price = parseFloat(quote['05. price']);
-            logger.info(`[StockService] Latest price for ${symbol}: ${price}`);
+            logger.info(`[StockService] Latest price for ${safeSymbol(symbol)}: ${price}`);
             return price;
         } else if (response.data.Note) {
-            logger.warn(`[StockService] Alpha Vantage API limit likely reached for ${symbol}.`, { note: response.data.Note });
+            logger.warn(`[StockService] Alpha Vantage API limit likely reached for ${safeSymbol(symbol)}.`);
             return null;
         } else {
-            logger.warn(`[StockService] No latest price data found for ${symbol} in Alpha Vantage response.`, { response: response.data });
+            logger.warn(`[StockService] No latest price data found for ${safeSymbol(symbol)} in Alpha Vantage response.`);
             return null;
         }
     } catch (error) {
         if (axios.isCancel(error)) {
-            logger.error(`[StockService] Alpha Vantage request timed out for ${symbol}.`);
+            logger.error(`[StockService] Alpha Vantage request timed out for ${safeSymbol(symbol)}.`);
         } else if (error.response && error.response.data && error.response.data.Note) {
-            logger.warn(`[StockService] Alpha Vantage API limit likely reached during request for ${symbol}.`, { note: error.response.data.Note });
+            logger.warn(`[StockService] Alpha Vantage API limit likely reached during request for ${safeSymbol(symbol)}.`);
         } else {
-            logger.error(`[StockService] Error fetching latest price for ${symbol}: ${error.message}`, { status: error.response?.status, data: error.response?.data });
+            logger.error(`[StockService] Error fetching latest price for ${safeSymbol(symbol)}: ${describeError(error)}`);
         }
         return null;
     }

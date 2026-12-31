@@ -4,10 +4,10 @@
  * Returns recent promoted transactions matching a merchant name.
  * Used by the Transaction Review inbox to show "History with this merchant".
  *
- * NOTE: Transaction.description is encrypted (searchable: false), so text search
- * on the Transaction table returns nothing. Instead, we search PlaidTransaction
- * by merchantName (unencrypted) where promotionStatus = 'PROMOTED', then look up
- * the associated category.
+ * NOTE: descriptions are encrypted, so SQL cannot search them. Transaction uses
+ * one salt per value (slow to decrypt in bulk); PlaidTransaction uses the shared
+ * review salt, so its promoted rows are read, decrypted and matched in this
+ * process, then the associated category is looked up.
  */
 
 import { StatusCodes } from 'http-status-codes';
@@ -16,6 +16,11 @@ import { rateLimiters } from '../../../utils/rateLimit';
 import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../prisma/prisma';
 import { withAuth } from '../../../utils/withAuth.js';
+import { createContainsMatcher } from '../../../utils/likeMatch.js';
+import { describeError } from '@bliss/shared/log-safety';
+
+// Rows decrypted per round trip while looking for matches.
+const SCAN_PAGE_SIZE = 2000;
 
 export default withAuth(async function handler(req, res) {
   await new Promise((resolve, reject) => {
@@ -44,7 +49,7 @@ export default withAuth(async function handler(req, res) {
 
   try {
     const user = req.user;
-    const take = Math.min(parseInt(limit) || 10, 50);
+    const take = Math.max(1, Math.min(parseInt(limit) || 10, 50));
     const normalised = description.trim().toLowerCase();
 
     // Get tenant's Plaid items for scoping
@@ -58,30 +63,37 @@ export default withAuth(async function handler(req, res) {
       return res.status(StatusCodes.OK).json([]);
     }
 
-    // Search PlaidTransaction by merchantName/name (unencrypted fields)
-    // Only return promoted transactions (already committed to ledger)
-    const plaidHistory = await prisma.plaidTransaction.findMany({
-      where: {
-        plaidItemId: { in: plaidItemIds },
-        promotionStatus: 'PROMOTED',
-        OR: [
-          { merchantName: { contains: normalised, mode: 'insensitive' } },
-          { name: { contains: normalised, mode: 'insensitive' } },
-        ],
-      },
-      select: {
-        id: true,
-        date: true,
-        merchantName: true,
-        name: true,
-        amount: true,
-        isoCurrencyCode: true,
-        suggestedCategoryId: true,
-        matchedTransactionId: true,
-      },
-      orderBy: { date: 'desc' },
-      take,
-    });
+    // Only promoted transactions (already committed to the ledger), newest first.
+    // `name` and `merchantName` are encrypted (#184), so the match happens here:
+    // read a page, decrypt, match, and stop as soon as `take` rows are found.
+    const matchesTerm = createContainsMatcher(normalised);
+    const plaidHistory = [];
+    let cursor;
+    while (plaidHistory.length < take) {
+      const page = await prisma.plaidTransaction.findMany({
+        where: { plaidItemId: { in: plaidItemIds }, promotionStatus: 'PROMOTED' },
+        select: {
+          id: true,
+          date: true,
+          merchantName: true,
+          name: true,
+          amount: true,
+          isoCurrencyCode: true,
+          suggestedCategoryId: true,
+          matchedTransactionId: true,
+        },
+        // `id` breaks ties between rows of one day, so paging is stable.
+        orderBy: [{ date: 'desc' }, { id: 'desc' }],
+        take: SCAN_PAGE_SIZE,
+        ...(cursor && { cursor: { id: cursor }, skip: 1 }),
+      });
+      for (const row of page) {
+        if (plaidHistory.length >= take) break;
+        if (matchesTerm(row.merchantName) || matchesTerm(row.name)) plaidHistory.push(row);
+      }
+      if (page.length < SCAN_PAGE_SIZE) break;
+      cursor = page[page.length - 1].id;
+    }
 
     // Batch-fetch categories for the results
     const categoryIds = [
@@ -119,7 +131,7 @@ export default withAuth(async function handler(req, res) {
     return res.status(StatusCodes.OK).json(results);
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Merchant history error:', error);
+    console.error('Merchant history error:', describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Failed to fetch merchant history',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

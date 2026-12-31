@@ -29,6 +29,7 @@ const {
   EQUITY_ASSET_CLASSES,
 } = require('@bliss/shared/portfolio');
 const { loadCopyCompositions, COPY_TRADING_HINT } = require('./etoroLookThrough');
+const { describeError } = require('@bliss/shared/log-safety');
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -1105,7 +1106,7 @@ async function gatherPassiveIncomeSummary(tenantId, portfolioCurrency, rateCache
     const hasIncomeSource = summary.coverage.total > 0 || summary.streamCount > 0 || summary.next12m.total > 0;
     return hasIncomeSource ? { asOf: projection.asOf, ...summary } : null;
   } catch (err) {
-    logger.warn('Passive income summary failed — continuing without it', { tenantId, error: err.message });
+    logger.warn('Passive income summary failed — continuing without it', { tenantId, error: describeError(err) });
     return null;
   }
 }

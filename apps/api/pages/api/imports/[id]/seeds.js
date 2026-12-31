@@ -4,6 +4,7 @@ import { cors } from '../../../../utils/cors.js';
 import { rateLimiters } from '../../../../utils/rateLimit.js';
 import * as Sentry from '@sentry/nextjs';
 import { withAuth } from '../../../../utils/withAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 /**
  * GET /api/imports/:id/seeds?limit=15
@@ -122,7 +123,7 @@ export default withAuth(async function handler(req, res) {
         return res.status(StatusCodes.OK).json(seeds);
     } catch (error) {
         Sentry.captureException(error);
-        console.error('Import seeds error:', error);
+        console.error('Import seeds error:', describeError(error));
         return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
             error: 'Server Error',
             ...(process.env.NODE_ENV === 'development' && { details: error.message }),

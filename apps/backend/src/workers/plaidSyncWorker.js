@@ -1,6 +1,7 @@
 const { Worker } = require('bullmq');
 const { plaidClient } = require('../services/plaid');
 const prisma = require('../../prisma/prisma');
+const { describeError } = require('@bliss/shared/log-safety');
 const { encrypt } = require('../utils/encryption'); // Used for PlaidTransaction.rawJson manual encryption
 const { getRedisConnection } = require('../utils/redis');
 const { getPlaidProcessingQueue } = require('../queues/plaidProcessingQueue');
@@ -351,7 +352,7 @@ const startPlaidSyncWorker = () => {
                     status: 'SUCCESS',
                     details: { added: totalAdded, modified: totalModified, removed: totalRemoved, batches: batchCount },
                 },
-            }).catch(err => logger.warn(`Failed to write sync log: ${err.message}`));
+            }).catch(err => logger.warn(`Failed to write sync log: ${describeError(err)}`));
 
             // Handoff to Processor via shared queue (no inline Queue creation)
             // Pass source so the processor can decide whether to run the Quick Seed interview
@@ -367,9 +368,9 @@ const startPlaidSyncWorker = () => {
                     plaidItemId,
                     type: syncType,
                     status: 'FAILED',
-                    details: { error: error.message, added: totalAdded, modified: totalModified, removed: totalRemoved },
+                    details: { error: String(describeError(error)), added: totalAdded, modified: totalModified, removed: totalRemoved },
                 },
-            }).catch(err => logger.warn(`Failed to write error sync log: ${err.message}`));
+            }).catch(err => logger.warn(`Failed to write error sync log: ${describeError(err)}`));
 
             // ── Update PlaidItem status on known Plaid API errors ──────────────
             // When Plaid returns a structured error (e.g. ITEM_LOGIN_REQUIRED),
@@ -385,7 +386,7 @@ const startPlaidSyncWorker = () => {
                     await prisma.plaidItem.update({
                         where: { id: plaidItemId },
                         data: { nextCursor: null },
-                    }).catch(err => logger.warn(`Failed to reset cursor: ${err.message}`));
+                    }).catch(err => logger.warn(`Failed to reset cursor: ${describeError(err)}`));
                     // Re-throw WITHOUT setting ERROR status. BullMQ will retry.
                     // On retry, cursor is null → sync restarts from beginning (skipDuplicates handles re-inserts safely).
                     throw error;
@@ -398,11 +399,11 @@ const startPlaidSyncWorker = () => {
                 await prisma.plaidItem.update({
                     where: { id: plaidItemId },
                     data: { status: newStatus, errorCode: plaidErrorCode, updatedAt: new Date() },
-                }).catch(err => logger.warn(`Failed to update PlaidItem status after error: ${err.message}`));
+                }).catch(err => logger.warn(`Failed to update PlaidItem status after error: ${describeError(err)}`));
                 logger.warn(`[plaidSyncWorker] Item ${plaidItemId} → status: ${newStatus} (${plaidErrorCode})`);
             }
 
-            logger.error(`Error syncing Plaid Item ${plaidItemId}: ${error.message}`);
+            logger.error(`Error syncing Plaid Item ${plaidItemId}: ${describeError(error)}`);
             throw error;
         }
     }, { connection });
@@ -430,10 +431,10 @@ const startPlaidSyncWorker = () => {
     // Enable Banking scheduled polling (#132). Fire-and-forget: a scheduling
     // failure is logged but never stops the Plaid worker from starting.
     registerEnableBankingSchedule().catch(err =>
-        logger.error(`[plaidSyncWorker] Failed to register Enable Banking schedule: ${err.message}`)
+        logger.error(`[plaidSyncWorker] Failed to register Enable Banking schedule: ${describeError(err)}`)
     );
     registerEtoroSchedule().catch(err =>
-        logger.error(`[plaidSyncWorker] Failed to register eToro schedule: ${err.message}`)
+        logger.error(`[plaidSyncWorker] Failed to register eToro schedule: ${describeError(err)}`)
     );
 
     // Return worker reference so index.js can close it before disconnecting Redis

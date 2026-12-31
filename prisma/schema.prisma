@@ -450,8 +450,8 @@ model PlaidTransaction {
   amount            Decimal  @db.Decimal(18, 8) 
   date              DateTime @db.Date 
   authorizedDate    DateTime? @db.Date
-  name              String   // Raw name/description
-  merchantName      String?
+  name              String   // [ENCRYPTED] Raw name/description
+  merchantName      String?  // [ENCRYPTED]
   paymentChannel    String?
   isoCurrencyCode   String?
   pending           Boolean  @default(false)
@@ -463,7 +463,7 @@ model PlaidTransaction {
   
   // Processing Metadata
   processed         Boolean  @default(false)
-  processingError   String?
+  processingError   String?  // [ENCRYPTED]
   matchedTransactionId Int?  // ID of the created Transaction (if processed)
 
   // [NEW] Full Raw Payload (Encrypted)
@@ -473,7 +473,7 @@ model PlaidTransaction {
   suggestedCategoryId    Int?       // AI-resolved category
   aiConfidence           Float?     // 0.0 - 1.0
   classificationSource   String?    // 'PLAID_MAPPED', 'EXACT_MATCH', 'VECTOR_SEARCH', 'LLM'
-  classificationReasoning String?   // LLM reasoning text (Sprint 12)
+  classificationReasoning String?   // [ENCRYPTED] LLM reasoning text (Sprint 12)
   promotionStatus        String     @default("PENDING")  // PENDING, CLASSIFIED, PROMOTED, SKIPPED, FAILED
   classificationRetryCount Int      @default(0) // silent auto-retries attempted before reaching FAILED
 
@@ -1042,6 +1042,7 @@ model StagedImport {
   updateCount         Int      @default(0)  // Rows targeting existing transactions for update
   seedReady           Boolean  @default(false) // true when Phase 1 seed classification is done
   errorDetails        Json?    // Validation errors
+  rowsExpireAt        DateTime? // Finished imports only: when the unresolved rows still kept are deleted (#184)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
@@ -1056,10 +1057,10 @@ model StagedImportRow {
   id                    String   @id @default(cuid())
   stagedImportId        String
   rowNumber             Int
-  rawData               Json     // Original CSV row
+  rawData               Json     // [ENCRYPTED, stored as a JSON string] Original CSV row
   // Normalized fields (what will become a Transaction)
   transactionDate       DateTime?
-  description           String?
+  description           String?  // [ENCRYPTED]
   debit                 Decimal? @db.Decimal(18, 8)
   credit                Decimal? @db.Decimal(18, 8)
   currency              String?
@@ -1069,7 +1070,7 @@ model StagedImportRow {
   confidence            Float?   // 0.0 - 1.0
   classificationSource  String?  // 'EXACT_MATCH', 'VECTOR_SEARCH', 'LLM', 'PLAID_MAPPED', 'USER_OVERRIDE'
   // User-provided details (optional, saved to Transaction.details on commit)
-  details               String?
+  details               String?  // [ENCRYPTED]
   // Investment enrichment (Sprint 12 — parity with PlaidTransaction)
   requiresEnrichment    Boolean? @default(false)
   enrichmentType        String?  // "INVESTMENT"
@@ -1084,7 +1085,7 @@ model StagedImportRow {
   tags                  Json?
   // Update support (Sprint 17 — CSV round-trip)
   updateTargetId        Int?     // FK to Transaction.id — non-null means this row is an update, not a create
-  updateDiff            Json?    // Computed diff between CSV values and existing transaction (only changed fields)
+  updateDiff            Json?    // [ENCRYPTED, stored as a JSON string] Computed diff between CSV values and existing transaction (only changed fields)
   // Row status
   status                String   @default("PENDING") // PENDING, CONFIRMED, SKIPPED, DUPLICATE, ERROR
   duplicateOfId         Int?     // If DUPLICATE, the existing Transaction.id it matches

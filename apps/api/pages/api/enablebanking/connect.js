@@ -23,6 +23,7 @@ import {
   signState,
 } from '../../../utils/enableBanking.js';
 import { syncCutoffDate, syncDateFrom, isoDate } from '@bliss/shared/enablebanking';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   await applyRateLimit(req, res);
@@ -91,7 +92,7 @@ export default withAuth(async function handler(req, res) {
     try {
       state = await signState({ tenantId: user.tenantId, userId: user.id, reconnectItemId: reconnectItemId || null });
     } catch (err) {
-      console.error('[enablebanking/connect] cannot sign state:', err.message);
+      console.error('[enablebanking/connect] cannot sign state:', describeError(err));
       return res.status(StatusCodes.SERVICE_UNAVAILABLE).json({ error: 'Bank connections are temporarily unavailable' });
     }
 
@@ -106,7 +107,7 @@ export default withAuth(async function handler(req, res) {
     return res.status(StatusCodes.OK).json({ url: auth.url, startDate: isoDate(startDate) });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('[enablebanking/connect] failed:', error.message);
+    console.error('[enablebanking/connect] failed:', describeError(error));
     return res.status(StatusCodes.BAD_GATEWAY).json({ error: 'Could not start the bank connection' });
   }
 });

@@ -29,6 +29,7 @@ import { withAuth } from '../../../utils/withAuth.js';
 import { cors } from '../../../utils/cors.js';
 import { rateLimiters } from '../../../utils/rateLimit.js';
 import { fetchWithTimeout } from '../../../utils/fetchWithTimeout.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3001';
 const BACKEND_API_KEY = process.env.INTERNAL_API_KEY;
@@ -90,7 +91,7 @@ export default withAuth(async function handler(req, res) {
     const json = await safeJson(backendRes);
     return res.status(backendRes.status).json(json);
   } catch (error) {
-    console.error('[admin/refresh-fundamentals] Unexpected error:', error);
+    console.error('[admin/refresh-fundamentals] Unexpected error:', describeError(error));
     Sentry.captureException(error, {
       extra: { route: 'admin/refresh-fundamentals', method: req.method },
     });

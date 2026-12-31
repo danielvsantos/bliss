@@ -104,9 +104,9 @@ describe('verify-encryption-key: run() never reads ENCRYPTION_SECRET_PREVIOUS', 
       const oldHelpers = createKeyHelpers(OLD_SECRET, OLD_SECRET);
       const tables = {};
       for (const entry of ROTATION_COVERAGE) {
-        const row = { id: `${entry.prismaModel}-1` };
+        const row = tables[entry.prismaModel]?.[0] ?? { id: `${entry.prismaModel}-1` };
         for (const field of entry.fields) {
-          const plaintext = field.name === 'rawJson' ? JSON.stringify({ ok: true }) : field.name === 'email' ? 'user@example.com' : field.name === 'privateKey' ? '-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n' : `${field.name}-value`;
+          const plaintext = ['rawJson', 'rawData', 'updateDiff'].includes(field.name) ? JSON.stringify({ ok: true }) : field.name === 'email' ? 'user@example.com' : field.name === 'privateKey' ? '-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n' : `${field.name}-value`;
           row[field.name] = await oldHelpers.encrypt(plaintext, field.searchable);
         }
         tables[entry.prismaModel] = [row];
@@ -135,9 +135,9 @@ describe('verify-encryption-key: run() never reads ENCRYPTION_SECRET_PREVIOUS', 
     const newHelpers = createKeyHelpers(NEW_SECRET, OLD_SECRET);
     const tables = {};
     for (const entry of ROTATION_COVERAGE) {
-      const row = { id: `${entry.prismaModel}-1` };
+      const row = tables[entry.prismaModel]?.[0] ?? { id: `${entry.prismaModel}-1` };
       for (const field of entry.fields) {
-        const plaintext = field.name === 'rawJson' ? JSON.stringify({ ok: true }) : field.name === 'email' ? 'user@example.com' : field.name === 'privateKey' ? '-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n' : `${field.name}-value`;
+        const plaintext = ['rawJson', 'rawData', 'updateDiff'].includes(field.name) ? JSON.stringify({ ok: true }) : field.name === 'email' ? 'user@example.com' : field.name === 'privateKey' ? '-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n' : `${field.name}-value`;
         row[field.name] = await newHelpers.encrypt(plaintext, field.searchable);
       }
       tables[entry.prismaModel] = [row];
@@ -154,5 +154,16 @@ describe('verify-encryption-key: run() never reads ENCRYPTION_SECRET_PREVIOUS', 
 
     expect(totals.undecryptable).toBe(0);
     expect(totals.insane).toBe(0);
+  });
+
+  it('reports a readable Json value instead of crashing (#184)', async () => {
+    const totals = await verifyModel({
+      label: 'StagedImportRow', idField: 'id', secret: NEW_SECRET,
+      fields: [{ name: 'rawData' }],
+      fetchBatch: async (cursor) => (cursor ? [] : [{ id: 'r1', rawData: { Memo: 'readable' } }]),
+    });
+    expect(totals.undecryptable).toBe(1);
+    expect(totals.problems[0]).toMatch(/r1\.rawData/);
+    expect(totals.problems[0]).not.toContain('Memo');
   });
 });

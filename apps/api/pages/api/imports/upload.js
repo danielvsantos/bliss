@@ -10,6 +10,7 @@ import * as Sentry from '@sentry/nextjs';
 import { produceEvent } from '../../../utils/produceEvent.js';
 import { withAuth } from '../../../utils/withAuth.js';
 import { displayFileName, storageExtension } from '../../../utils/importFileName.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export const config = {
   api: {
@@ -58,7 +59,7 @@ export default withAuth(async function handler(req, res) {
 
     form.parse(req, async (err, fields, files) => {
       if (err) {
-        console.error('Formidable error:', err);
+        console.error('Formidable error:', describeError(err));
         const errMsg = err.code === 1009 ? 'File exceeds maximum allowed size of 10 MB' : 'File parsing error';
         return res.status(StatusCodes.BAD_REQUEST).json({ error: errMsg });
       }
@@ -157,7 +158,7 @@ export default withAuth(async function handler(req, res) {
           message: 'File uploaded successfully. Import processing has started.',
         });
       } catch (error) {
-        console.error('Error during smart import upload:', error);
+        console.error('Error during smart import upload:', describeError(error));
         Sentry.captureException(error);
         return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
           error: 'Failed to start the import process.',

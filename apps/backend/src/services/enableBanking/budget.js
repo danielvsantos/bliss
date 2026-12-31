@@ -9,6 +9,7 @@
 
 const { budgetKey, budgetDay, getDailyBudget, BUDGET_KEY_TTL_SECONDS } = require('@bliss/shared/enablebanking');
 const logger = require('../../utils/logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 async function consumeAccess(redis, ebAccountId, now = new Date()) {
     const limit = getDailyBudget();
@@ -18,7 +19,7 @@ async function consumeAccess(redis, ebAccountId, now = new Date()) {
         if (used === 1) await redis.expire(key, BUDGET_KEY_TTL_SECONDS);
         return { allowed: used <= limit, used, limit };
     } catch (err) {
-        logger.warn(`[enableBanking] budget check failed for ${ebAccountId}, allowing: ${err.message}`);
+        logger.warn(`[enableBanking] budget check failed for ${ebAccountId}, allowing: ${describeError(err)}`);
         return { allowed: true, used: null, limit };
     }
 }

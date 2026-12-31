@@ -55,8 +55,9 @@ The check is length only — deliberately no entropy heuristic, which produces f
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `ENCRYPTION_SECRET` | Yes | -- | AES-256-GCM key used to encrypt PII fields (transaction descriptions, account numbers, Plaid access tokens). Minimum 32 characters. |
+| `ENCRYPTION_SECRET` | Yes | -- | AES-256-GCM key used to encrypt PII fields (transaction descriptions including review data, account numbers, access tokens). Minimum 32 characters. |
 | `ENCRYPTION_SECRET_PREVIOUS` | No | -- | Set during encryption key rotation. The application will try the previous key when decryption with the current key fails. Remove once migration is complete. |
+| `REVIEW_ENCRYPTION_WRITES` | No | -- (on) | Temporary switch, on **both** API and backend. `off` stores new bank-sync and import review text readable while an older version may still run next to this one, or before a rollback. Reads always accept both forms. Any other value keeps encryption on. See [Upgrade: Encrypted Review Data](/docs/guides/upgrade-encrypted-review-data). |
 | `JWT_SECRET_CURRENT` | Yes | -- | HMAC secret used to sign and verify JWT access tokens. Minimum 32 characters. |
 | `JWT_SECRET_PREVIOUS` | No | -- | Set during JWT secret rotation. Tokens signed with the previous secret remain valid until they expire. |
 | `NEXTAUTH_SECRET` | Yes | -- | Secret used by NextAuth.js for session cookie signing. Minimum 32 characters. |

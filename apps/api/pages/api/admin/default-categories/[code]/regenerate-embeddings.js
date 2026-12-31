@@ -22,6 +22,7 @@ import { StatusCodes } from 'http-status-codes';
 import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../../../prisma/prisma';
 import { isAdminAuthorized as isAdminAuthorizedShared } from '../../../../../utils/adminAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3001';
 const BACKEND_API_KEY = process.env.INTERNAL_API_KEY || '';
@@ -113,9 +114,8 @@ export default async function handler(req, res) {
         });
 
         if (!backendRes.ok) {
-          const errText = await backendRes.text();
           console.error(
-            `[admin/regenerate-embeddings] Backend returned ${backendRes.status} for "${description.substring(0, 60)}": ${errText}`
+            `[admin/regenerate-embeddings] Backend returned ${backendRes.status} for one description of '${code}'`
           );
           failed++;
         } else {
@@ -123,8 +123,8 @@ export default async function handler(req, res) {
         }
       } catch (rowErr) {
         console.error(
-          `[admin/regenerate-embeddings] Network error for "${description.substring(0, 60)}":`,
-          rowErr.message
+          `[admin/regenerate-embeddings] Network error for one description of '${code}':`,
+          describeError(rowErr)
         );
         failed++;
       }
@@ -137,7 +137,7 @@ export default async function handler(req, res) {
     return res.status(StatusCodes.OK).json({ regenerated, failed });
   } catch (error) {
     Sentry.captureException(error);
-    console.error(`[admin/regenerate-embeddings] Failed for code '${code}':`, error.message);
+    console.error(`[admin/regenerate-embeddings] Failed for code '${code}':`, describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Regeneration failed',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

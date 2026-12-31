@@ -4,6 +4,8 @@ import { cors } from '../../../../utils/cors.js';
 import { rateLimiters } from '../../../../utils/rateLimit.js';
 import * as Sentry from '@sentry/nextjs';
 import { withAuth } from '../../../../utils/withAuth.js';
+import { groupIdsByText } from '../../../../utils/reviewText.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3001';
 const BACKEND_API_KEY = process.env.INTERNAL_API_KEY;
@@ -70,7 +72,15 @@ export default withAuth(async function handler(req, res) {
 
         let confirmed = 0;
 
-        await Promise.all(seeds.map(async (seed) => {
+        // `description` is encrypted, so rows are matched here, not in SQL (#184):
+        // read once, group ids by exact text.
+        const candidates = await prisma.stagedImportRow.findMany({
+            where: { stagedImportId, status: { in: ['PENDING', 'CONFIRMED'] } },
+            select: { id: true, description: true },
+        });
+        const idsByDescription = groupIdsByText(candidates, 'description');
+
+        await Promise.all(seeds.map(async (seed, seedIndex) => {
             const { description, confirmedCategoryId } = seed;
 
             if (!description || !confirmedCategoryId) return;
@@ -88,13 +98,13 @@ export default withAuth(async function handler(req, res) {
                     categoryId: confirmedCategoryId,
                     tenantId: user.tenantId,
                 }),
-            }).catch(err => console.error(`[import confirm-seeds] Feedback failed for "${description}": ${err.message}`));
+            }).catch(err => console.error(`[import confirm-seeds] Feedback failed for seed ${seedIndex + 1}/${seeds.length} of import ${stagedImportId}: ${describeError(err)}`));
 
             // 2. Update all matching PENDING/CONFIRMED rows to the confirmed category
             const { count } = await prisma.stagedImportRow.updateMany({
                 where: {
                     stagedImportId,
-                    description,
+                    id: { in: idsByDescription.get(description) ?? [] },
                     status: { in: ['PENDING', 'CONFIRMED'] },
                 },
                 data: {
@@ -111,7 +121,7 @@ export default withAuth(async function handler(req, res) {
         return res.status(StatusCodes.OK).json({ confirmed });
     } catch (error) {
         Sentry.captureException(error);
-        console.error('Import confirm-seeds error:', error);
+        console.error('Import confirm-seeds error:', describeError(error));
         return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
             error: 'Server Error',
             ...(process.env.NODE_ENV === 'development' && { details: error.message }),

@@ -1,4 +1,5 @@
 const express = require('express');
+const { describeError } = require('@bliss/shared/log-safety');
 const router = express.Router();
 const { enqueueEvent } = require('../queues/eventsQueue');
 const logger = require('../utils/logger');
@@ -15,10 +16,10 @@ router.post('/', apiKeyAuth, async (req, res) => {
 
     try {
         await enqueueEvent(type, data);
-        logger.info(`Event enqueued successfully: ${type}`, { data });
+        logger.info(`Event enqueued successfully: ${type}`, { tenantId: data?.tenantId, fields: Object.keys(data || {}) });
         res.status(202).json({ message: 'Event accepted' });
     } catch (error) {
-        logger.error(`Failed to enqueue event: ${type}`, { error: error.message });
+        logger.error(`Failed to enqueue event: ${type}`, { error: describeError(error) });
         res.status(500).json({ error: 'Failed to enqueue event' });
     }
 });

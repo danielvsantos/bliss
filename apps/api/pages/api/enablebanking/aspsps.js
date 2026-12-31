@@ -16,6 +16,7 @@ import {
   notEnabled,
 } from '../../../utils/enableBanking.js';
 import { syncCutoffDate, isoDate } from '@bliss/shared/enablebanking';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   await applyRateLimit(req, res);
@@ -55,7 +56,7 @@ export default withAuth(async function handler(req, res) {
     });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('[enablebanking/aspsps] failed:', error.message);
+    console.error('[enablebanking/aspsps] failed:', describeError(error));
     return res.status(StatusCodes.BAD_GATEWAY).json({ error: 'Could not load the bank list' });
   }
 });

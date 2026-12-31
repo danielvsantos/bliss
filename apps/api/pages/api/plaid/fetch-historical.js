@@ -14,6 +14,7 @@ import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../prisma/prisma';
 import { withAuth } from '../../../utils/withAuth.js';
 import { produceEvent } from '../../../utils/produceEvent.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   await new Promise((resolve, reject) => {
@@ -105,7 +106,7 @@ export default withAuth(async function handler(req, res) {
     return res.status(StatusCodes.OK).json({ message: 'Historical backfill triggered' });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Fetch historical error:', error);
+    console.error('Fetch historical error:', describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Failed to trigger historical backfill',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

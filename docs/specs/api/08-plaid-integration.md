@@ -199,6 +199,7 @@ See [`10-ai-classification-and-review.md`](./10-ai-classification-and-review.md)
 - **Auth**: JWT.
 - **Body**: `{ plaidItemId: string, seeds: Array<{ description: string, rawName?: string, confirmedCategoryId: number }> }`
   - `seeds` may be an empty array (e.g. when the user clicks "Skip for now"). In this case, the for-loop simply doesn't iterate and execution falls through to the release step.
+- **Matching** (#184): `name` is encrypted, so the handler reads the candidate rows once, groups their ids by exact text and runs its queries on those ids.
 - **Confirmed seeds**: Each seed entry matches all `seedHeld=true` rows for that description. For each matched row: creates a `Transaction` record (if not already promoted), sets `seedHeld = false`, `promotionStatus = 'PROMOTED'`. Calls fire-and-forget `recordFeedback` to update the embedding index.
 - **Excluded seeds / Skip**: After processing confirmed seeds, any `seedHeld=true` rows still remaining on the `plaidItemId` are batch-released: `seedHeld = false`, `promotionStatus = 'CLASSIFIED'`. These transactions appear in the standard pending review queue with their AI suggestion intact. When `seeds` is empty, **all** seedHeld rows are released this way.
 - **Dedup**: Uses same `externalId` dedup guard as single-row promote.

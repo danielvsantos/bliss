@@ -53,7 +53,7 @@ The following are **not** in scope:
 
 Bliss is designed with security in mind:
 
-- **Encryption at rest**: Transaction descriptions, account numbers, and Plaid access tokens are encrypted with AES-256-GCM via Prisma middleware
+- **Encryption at rest**: Transaction descriptions (including bank-sync and import rows waiting for review), account numbers, and access tokens are encrypted with AES-256-GCM via Prisma middleware. Amounts are not, and the operator of a server holds its key
 - **Multi-tenant isolation**: Every database query includes `tenantId` for strict query-level isolation
 - **No analytics telemetry**: Bliss ships no usage analytics and makes no outbound call about how you use it. Error reporting is the one exception, and it is opt-in — see below.
 - **Error reporting (opt-in)**: Bliss integrates with Sentry. With `SENTRY_DSN` unset — the default — the SDK is inert and nothing leaves your infrastructure. When you set `SENTRY_DSN`, exception events (message, stack trace, runtime metadata) are sent to the Sentry instance you configure. Those events pass through a scrubbing hook (`packages/shared/src/sentryScrub.js`) that removes HTTP client envelopes (`config`/`request`/`response`/`headers`) and denylisted keys such as `description`, `accountNumber`, `accessToken`, `authorization` and `x-api-key` before transmission. This matters because field encryption is Prisma middleware: a raw Prisma error carries *decrypted* values, so the hook — not the encryption layer — is what keeps them out of your error tracker. `sendDefaultPii` is left `false`.

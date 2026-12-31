@@ -290,21 +290,64 @@ CREATE INDEX ON "TransactionEmbedding"
 Sensitive fields are encrypted with AES-256-GCM before being written to the
 database. This is handled transparently by Prisma middleware:
 
-| Model       | Encrypted Fields                | Searchable |
-| ----------- | ------------------------------- | ---------- |
-| User        | email                           | Yes        |
-| Transaction | description, details            | No         |
-| Account     | accountNumber                   | No         |
-| PlaidItem   | accessToken                     | No         |
+| Model                        | Encrypted Fields                                             | Searchable |
+| ---------------------------- | ------------------------------------------------------------ | ---------- |
+| User                         | email                                                        | Yes        |
+| SignupInvite                 | email                                                        | Yes        |
+| Account                      | accountNumber                                                | No         |
+| Transaction                  | description, details                                         | No         |
+| PlaidItem                    | accessToken                                                  | No         |
+| PlaidTransaction             | name, merchantName, classificationReasoning, processingError | No (review text) |
+| PlaidTransaction             | rawJson (encrypted by hand in the sync workers)              | No         |
+| StagedImportRow              | description, details, rawData, updateDiff                    | No (review text) |
+| RecurringCharge              | merchantLabel                                                | No         |
+| EnableBankingAccount         | iban                                                         | No         |
+| EnableBankingCredential      | appId, privateKey                                            | No         |
+| EnableBankingCredentialEvent | appId                                                        | No         |
+| EtoroConnection              | apiKey, userKey                                              | No         |
+| UserSession                  | userAgent, ipAddress                                         | No         |
+
+Not encrypted: amounts, dates, currencies, tickers, categories, and
+`PortfolioItem.symbol`, which holds `<category>:<description>` for an investment
+tracked without a ticker. Whoever runs the server holds `ENCRYPTION_SECRET`, so
+this protects the database, its backups and the logs, not data from the host.
+
+**Review text (#184).** Every other field uses a random salt per value, so each
+read needs its own PBKDF2 run. The review tables are read hundreds of rows at a
+time, so their fields share one fixed salt (`REVIEW_SALT`): the key is derived
+once per process and a value then costs microseconds. The IV stays random, so
+equal descriptions still give different ciphertext. All review ciphertext starts
+with the same 20 characters (`REVIEW_CIPHERTEXT_PREFIX`), which is how code and
+SQL tell it from a readable value. The salt is public, so it adds nothing to a
+weak `ENCRYPTION_SECRET`. Json fields are serialised and stored as a JSON string.
+The extension handles top-level queries only: never read or write these two
+models nested under another one.
 
 - Encryption uses `@bliss/shared/encryption`, which reads `ENCRYPTION_SECRET`
   from the environment.
 - Dual-key rotation is supported: if `ENCRYPTION_SECRET_PREVIOUS` is set,
   reads attempt decryption with the new key first, then fall back to the
   previous key. Writes always use the current key.
+- `encryptField()` / `decryptField()` read the field's entry in `encryptedFields`.
 - The Prisma middleware intercepts `create`, `update`, and `findMany` operations
   to encrypt/decrypt automatically. Application code never handles ciphertext
   directly.
+
+### Logging
+
+Logs never carry a transaction description, a merchant name or a raw import row,
+at any level (#184). `@bliss/shared/log-safety` provides:
+
+- `describeError(err)` — name, code, HTTP status and stack frames. The message is
+  kept only for a `SafeError`, because Prisma, provider and JSON errors quote
+  their input.
+- `SafeError` — for messages we write ourselves, with ids and counts only.
+- `safeSymbol(symbol)` — hides the description part of `<category>:<description>`.
+
+A static test in each app (`logSafety.static.test`) fails when a log call uses a
+description, a raw error, a bare `symbol` or a whole payload, and
+`reviewDataPrivacy.test.js` runs the real flows with marker descriptions. The
+backend logger also replaces any raw `Error` it is given.
 
 ---
 

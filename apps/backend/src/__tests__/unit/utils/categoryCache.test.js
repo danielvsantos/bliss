@@ -304,7 +304,7 @@ describe('categoryCache', () => {
 
       expect(logger.error).toHaveBeenCalledWith(
         expect.stringContaining('schema still not ready'),
-        p2021
+        expect.objectContaining({ code: 'P2021' })
       );
     });
 
@@ -317,7 +317,7 @@ describe('categoryCache', () => {
       expect(prisma.category.findMany).toHaveBeenCalledTimes(1);
       expect(logger.error).toHaveBeenCalledWith(
         'Failed to refresh global category cache:',
-        other
+        expect.objectContaining({ name: 'Error' })
       );
     });
   });

@@ -130,7 +130,8 @@ Represents a single import session.
 | `autoConfirmedCount` | Rows auto-confirmed during processing (confidence ≥ `autoPromoteThreshold`) |
 | `seedReady` | `true` once Phase 1 classification is complete. When `true`, the frontend may show the Quick Classify card. |
 | `errorCount` | Rows that failed to parse |
-| `errorDetails` | JSON error details; after commit contains `{ commitResult: { transactionCount, updateCount, remaining, heldBack } }` (see § 9.6 "Hold-back reasons") |
+| `rowsExpireAt` | Set when a finished import still holds unresolved rows: the day they are deleted (30 days after it finished, #184). `null` otherwise |
+| `errorDetails` | JSON error details: `{ message, code? }` for an error Bliss wrote itself, `{ code }` for any other, whose text could quote a row (#184); after commit contains `{ commitResult: { transactionCount, updateCount, remaining, heldBack } }` (see § 9.6 "Hold-back reasons") |
 
 ### `StagedImportRow`
 
@@ -142,8 +143,8 @@ Represents one row from the imported file, pending user review.
 | `stagedImportId` | Parent import |
 | `rowNumber` | Original row order |
 | `transactionDate` | Parsed date |
-| `description` | Parsed description |
-| `details` | Parsed secondary field (e.g. memo) |
+| `description` | Parsed description (encrypted) |
+| `details` | Parsed secondary field (e.g. memo) (encrypted) |
 | `debit` | Parsed debit amount |
 | `credit` | Parsed credit amount |
 | `currency` | Parsed or defaulted currency |
@@ -154,7 +155,7 @@ Represents one row from the imported file, pending user review.
 | `classificationSource` | `EXACT_MATCH` / `VECTOR_MATCH` / `VECTOR_MATCH_GLOBAL` / `LLM` / `USER_OVERRIDE` |
 | `errorMessage` | Parse or resolution error description |
 | `duplicateOfId` | ID of the existing `Transaction` this row duplicates (if detected) |
-| `rawData` | Original unparsed CSV/XLSX row as JSON |
+| `rawData` | Original unparsed CSV/XLSX row as JSON (encrypted, stored as a JSON string) |
 | `tags` | JSON array of tag name strings from CSV (e.g. `["Japan 2026", "Business"]`) |
 | `ticker` | Investment ticker symbol (e.g. `FLRY3`, `VWCE`) |
 | `assetQuantity` | Number of units/shares |
@@ -229,8 +230,16 @@ When the user clicks "Commit Import", the API endpoint (`POST /api/imports/:id?a
    h. Updates `StagedImport.progress` (0→85% across batches).
 4. **Embedding feedback** (fire-and-forget, non-blocking): Calls `categorizationService.recordFeedback()` for committed rows with `classificationSource = 'LLM'` or `'USER_OVERRIDE'` to update the pgvector embedding index. Additionally, `addDescriptionEntry()` is called for **all** committed rows (regardless of classification source) to warm the in-memory description cache — this ensures EXACT_MATCH and VECTOR_MATCH descriptions are also cached for future classification. Progress → 90%.
 5. **Check remaining rows** — Counts remaining `CONFIRMED`/`PENDING`/`POTENTIAL_DUPLICATE`/`STAGED` rows with a category.
-6. **Final status** — Sets `StagedImport.status` to `'COMMITTED'` (remaining = 0) or `'READY'` (remaining > 0), with `progress: 100` and `errorDetails.commitResult = { transactionCount, updateCount, remaining, heldBack }`. Logs one structured `smart_import_commit_result { stagedImportId, transactionCount, updateCount, remaining, heldBackTotal, byReason }` line per commit (errorDetails is overwritten by the next commit, the log keeps the history). The "0 confirmed rows" early exit writes the same shape (`heldBack: { total: 0, byReason: {} }`) and counts `STAGED` in `remaining` too.
+6. **Final status** — `finalizeCommit()` (`services/stagedImportCleanup.js`), one database transaction (see "Row cleanup" below). Sets `StagedImport.status` to `'COMMITTED'` (remaining = 0) or `'READY'` (remaining > 0), with `progress: 100` and `errorDetails.commitResult = { transactionCount, updateCount, remaining, heldBack }`. Logs one structured `smart_import_commit_result { stagedImportId, transactionCount, updateCount, remaining, heldBackTotal, byReason }` line per commit (errorDetails is overwritten by the next commit, the log keeps the history). The "0 confirmed rows" early exit writes the same shape (`heldBack: { total: 0, byReason: {} }`) and counts `STAGED` in `remaining` too.
 7. **Downstream event** — Enqueues `TRANSACTIONS_IMPORTED` event (direct queue call) with `accountIds`, `dateScopes`, and `source: 'SMART_IMPORT'` to trigger portfolio recalculation.
+
+### Row cleanup (#184)
+
+Import rows are not needed after a commit: duplicate checks read `Transaction`, and the completion screen reads `errorDetails.commitResult`. When an import becomes `COMMITTED`, `finalizeCommit()` deletes its **resolved** rows in the same transaction as the status change. Resolved is an allowlist, `SKIPPED` (committed rows are marked so) and `DUPLICATE`, so an unknown status is never deleted early. If rows are left (no category, held back, `ERROR`), `rowsExpireAt` is set to 30 days ahead. They stay encrypted and read-only. A partly committed import (`READY`) keeps every row.
+
+`sweepFinishedImports()` runs as the `cleanup-staged-rows` job on the `smart-import` queue, daily at 02:00 UTC and once when the worker starts. It applies the same rules to imports finished before the upgrade (their 30 days start at the first run) and deletes rows whose date has passed. It has no `tenantId`, so it never shows as tenant activity.
+
+After `finalizeCommit()` nothing may fail the job: a retry would find the import `COMMITTED` and mark it `ERROR`. The last `updateProgress(100)` therefore only logs a failure.
 
 ### Hold-back reasons (#142)
 
@@ -259,7 +268,7 @@ The reason stays on the row until the next commit re-evaluates it: editing a row
 ### Error handling
 
 If the worker throws at any point:
-- Sets `StagedImport.status = 'ERROR'` with `errorDetails.message`.
+- Sets `StagedImport.status = 'ERROR'` with `errorDetails` from `stagedImportErrorDetails()` (a message only for a `SafeError`).
 - Logs the error and reports to Sentry.
 - Re-throws so BullMQ marks the job as failed.
 

@@ -20,7 +20,9 @@ jest.mock('../../../../prisma/prisma', () => ({
     count: jest.fn(),
     update: jest.fn(),
     updateMany: jest.fn(),
+    deleteMany: jest.fn(),
   },
+  $transaction: jest.fn(),
   transaction: {
     createMany: jest.fn(),
     findMany: jest.fn(),
@@ -121,6 +123,8 @@ describe('commitWorker — processCommitJob', () => {
     // Re-apply default mock implementations cleared by resetAllMocks
     prisma.stagedImport.update.mockResolvedValue({});
     prisma.stagedImportRow.updateMany.mockResolvedValue({ count: 0 });
+    prisma.stagedImportRow.deleteMany.mockResolvedValue({ count: 0 });
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
     // Baseline: findMany returns []. Tests that need specific results chain
     // .mockResolvedValueOnce() — they take precedence over this default.
     // Order of findMany calls per batch: (1) pre-existing externalIds check,
@@ -498,7 +502,7 @@ describe('commitWorker — processCommitJob', () => {
       data: {
         status: 'ERROR',
         progress: 0,
-        errorDetails: { message: 'DB connection lost' },
+        errorDetails: { code: 'Error' },
       },
     });
     expect(Sentry.captureException).toHaveBeenCalled();
@@ -535,7 +539,7 @@ describe('commitWorker — processCommitJob', () => {
       data: {
         status: 'ERROR',
         progress: 0,
-        errorDetails: { message: 'Prisma Accelerate cold start' },
+        errorDetails: { code: 'Error' },
       },
     });
     expect(Sentry.captureException).toHaveBeenCalled();

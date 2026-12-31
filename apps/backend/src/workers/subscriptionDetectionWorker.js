@@ -256,7 +256,7 @@ const startSubscriptionDetectionWorker = () => {
   );
 
   worker.on('completed', (job) => {
-    logger.info('Subscription detection job completed:', { jobId: job.id, name: job.name, result: job.returnvalue });
+    logger.info('Subscription detection job completed:', { jobId: job.id, name: job.name, success: job.returnvalue?.success ?? null });
   });
 
   worker.on('failed', (job, error) => {

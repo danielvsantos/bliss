@@ -13,6 +13,7 @@ import { missingInvestmentFields, missingInvestmentFieldsError } from '../../../
 import { parseAmountRange } from '../../../utils/amountFilter.js';
 import { diffTransactionUpdate } from '../../../utils/transactionDiff.js';
 import { copyTradingTicker } from '../../../services/etoro.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3001';
 const BACKEND_API_KEY = process.env.INTERNAL_API_KEY;
@@ -592,7 +593,7 @@ async function handlePost(req, res) {
     res.status(StatusCodes.CREATED).json(newTransaction);
   } catch (error) {
     Sentry.captureException(error);
-    console.error("Failed to create transaction:", error);
+    console.error("Failed to create transaction:", describeError(error));
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: "Failed to create transaction",
       details: error.message

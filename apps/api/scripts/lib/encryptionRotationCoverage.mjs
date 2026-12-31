@@ -139,12 +139,40 @@ export const ROTATION_COVERAGE = [
     manual: true, // encrypted by hand in plaidSyncWorker.js, not via encryptedFields
     fields: [{ name: 'rawJson', searchable: false, sanity: isJsonParseable }],
   },
+  {
+    // Review text (#184): must keep the shared salt when re-encrypted, or every
+    // review page would need one key derivation per value again.
+    label: 'PlaidTransaction review text',
+    model: 'PlaidTransaction',
+    prismaModel: 'plaidTransaction',
+    idField: 'id',
+    orderBy: { id: 'asc' },
+    fields: [
+      { name: 'name', searchable: false, sharedSalt: true, sanity: nonEmptyString },
+      { name: 'merchantName', searchable: false, sharedSalt: true, sanity: nonEmptyString },
+      { name: 'classificationReasoning', searchable: false, sharedSalt: true, sanity: nonEmptyString },
+      { name: 'processingError', searchable: false, sharedSalt: true, sanity: nonEmptyString },
+    ],
+  },
+  {
+    label: 'StagedImportRow review text',
+    model: 'StagedImportRow',
+    prismaModel: 'stagedImportRow',
+    idField: 'id',
+    orderBy: { id: 'asc' },
+    fields: [
+      { name: 'description', searchable: false, sharedSalt: true, sanity: nonEmptyString },
+      { name: 'details', searchable: false, sharedSalt: true, sanity: nonEmptyString },
+      { name: 'rawData', searchable: false, sharedSalt: true, sanity: isJsonParseable },
+      { name: 'updateDiff', searchable: false, sharedSalt: true, sanity: isJsonParseable },
+    ],
+  },
 ];
 
 /**
  * Cross-checks the manifest against the Prisma-middleware `encryptedFields`
  * registry. Throws when a registry field has no matching manifest entry, or
- * when the `searchable` flag disagrees — so a newly-registered encrypted
+ * when the `searchable` or `sharedSalt` flag disagrees — so a newly-registered encrypted
  * field can't silently escape rotation/verification coverage.
  */
 export function assertCoverageComplete(encryptedFields) {
@@ -164,10 +192,12 @@ export function assertCoverageComplete(encryptedFields) {
         problems.push(`${key} is missing from ROTATION_COVERAGE`);
         continue;
       }
-      if (Boolean(covered.searchable) !== Boolean(config.searchable)) {
-        problems.push(
-          `${key} searchable flag mismatch: encryptedFields=${Boolean(config.searchable)}, ROTATION_COVERAGE=${Boolean(covered.searchable)}`
-        );
+      for (const flag of ['searchable', 'sharedSalt']) {
+        if (Boolean(covered[flag]) !== Boolean(config[flag])) {
+          problems.push(
+            `${key} ${flag} flag mismatch: encryptedFields=${Boolean(config[flag])}, ROTATION_COVERAGE=${Boolean(covered[flag])}`
+          );
+        }
       }
     }
   }

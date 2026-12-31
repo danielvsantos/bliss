@@ -10,6 +10,7 @@ import {
   logInviteRejected,
   SIGNUP_INVITE_REQUIRED,
 } from './signupInvite.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export class AuthService {
   /**
@@ -66,7 +67,7 @@ export class AuthService {
         });
       } catch (error) {
         // Log and swallow: the login itself succeeded.
-        console.error('Password rehash failed (login still succeeded):', error?.message);
+        console.error('Password rehash failed (login still succeeded):', describeError(error));
       }
     }
 

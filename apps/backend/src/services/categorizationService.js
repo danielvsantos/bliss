@@ -8,6 +8,7 @@ const {
     EXACT_MATCH_CONFIDENCE,
     GLOBAL_VECTOR_DISCOUNT,
 } = require('../config/classificationConfig');
+const { SafeError, describeError, isSafeError } = require('@bliss/shared/log-safety');
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // CATEGORIZATION SERVICE
@@ -26,6 +27,28 @@ const {
 // See src/config/classificationConfig.js for all tuning constants and the full
 // confidence score reference table.
 // ═══════════════════════════════════════════════════════════════════════════════
+
+/**
+ * The error callers see when every tier failed. It is stored on the row
+ * (PlaidTransaction.processingError) and logged, so its text names only the kind
+ * of failure (#184). The kind is decided on the original error, with the active
+ * provider's own detector, because each provider words it differently: every
+ * such case must read "rate limit" (plaidProcessorWorker runs the same detector
+ * on this error to defer the row) and a timeout "timed out". The review drawer
+ * looks for both.
+ */
+function toClassificationError(error) {
+  if (geminiService.isRateLimitError(error)) {
+    return new SafeError('Classification failed: rate limit reached at the AI provider', { code: 'RATE_LIMIT' });
+  }
+  if (/timed out|timeout/i.test(error?.message || '') || error?.code === 'ETIMEDOUT' || error?.code === 'ECONNABORTED') {
+    return new SafeError('Classification failed: the AI provider timed out', { code: 'TIMEOUT' });
+  }
+  if (isSafeError(error)) {
+    return new SafeError(`Classification failed: ${error.message}`, { code: error.code });
+  }
+  return new SafeError('Classification failed: the AI provider returned an error', { code: 'PROVIDER_ERROR' });
+}
 
 /**
  * Classify a transaction description into a tenant's category.
@@ -55,7 +78,7 @@ async function classify(description, merchantName, tenantId, reviewThreshold = 0
   try {
     const matchedCategoryId = await lookupDescription(description, tenantId);
     if (matchedCategoryId) {
-      logger.info(`EXACT_MATCH for "${description}" → categoryId ${matchedCategoryId} (tenant ${tenantId})`);
+      logger.info(`EXACT_MATCH → categoryId ${matchedCategoryId} (tenant ${tenantId})`);
       return {
         categoryId: matchedCategoryId,
         confidence: EXACT_MATCH_CONFIDENCE,
@@ -63,7 +86,7 @@ async function classify(description, merchantName, tenantId, reviewThreshold = 0
       };
     }
   } catch (error) {
-    logger.warn(`Exact match lookup failed, continuing to next tier: ${error.message}`);
+    logger.warn(`Exact match lookup failed, continuing to next tier: ${describeError(error)}`);
   }
 
   // ─── Tier 2a + 2b: Vector Similarity ───────────────────────────────────────
@@ -76,7 +99,7 @@ async function classify(description, merchantName, tenantId, reviewThreshold = 0
     const vectorMatch = await findVectorMatch(embedding, tenantId, reviewThreshold);
     if (vectorMatch) {
       logger.info(
-        `VECTOR_MATCH for "${description}" → categoryId ${vectorMatch.categoryId} ` +
+        `VECTOR_MATCH → categoryId ${vectorMatch.categoryId} ` +
         `(similarity: ${vectorMatch.confidence.toFixed(3)}, tenant ${tenantId})`
       );
       return {
@@ -90,7 +113,7 @@ async function classify(description, merchantName, tenantId, reviewThreshold = 0
     const globalMatch = await findGlobalVectorMatch(embedding, tenantId, reviewThreshold);
     if (globalMatch) {
       logger.info(
-        `VECTOR_MATCH_GLOBAL for "${description}" → categoryId ${globalMatch.categoryId} ` +
+        `VECTOR_MATCH_GLOBAL → categoryId ${globalMatch.categoryId} ` +
         `(similarity: ${globalMatch.confidence.toFixed(3)}, code: ${globalMatch.defaultCategoryCode}, tenant ${tenantId})`
       );
       return {
@@ -100,14 +123,14 @@ async function classify(description, merchantName, tenantId, reviewThreshold = 0
       };
     }
   } catch (error) {
-    logger.warn(`Vector search failed, falling through to LLM: ${error.message}`);
+    logger.warn(`Vector search failed, falling through to LLM: ${describeError(error)}`);
   }
 
   // ─── Tier 3: LLM Fallback ──────────────────────────────────────────────────
   try {
     const categories = await getCategoriesForTenant(tenantId);
     if (categories.length === 0) {
-      throw new Error(`No categories found for tenant ${tenantId}`);
+      throw new SafeError(`No categories found for tenant ${tenantId}`);
     }
 
     const llmResult = await geminiService.classifyTransaction(description, merchantName, categories, bankCategoryHint, options);
@@ -119,7 +142,7 @@ async function classify(description, merchantName, tenantId, reviewThreshold = 0
     // categoryId by leaving the suggested category empty and queuing the
     // row for manual review.
     if (llmResult.categoryId === null) {
-      logger.info(`LLM_UNKNOWN for "${description}" — model declined to classify (reason: ${llmResult.reasoning})`);
+      logger.info(`LLM_UNKNOWN — model declined to classify (tenant ${tenantId})`);
       return {
         categoryId: null,
         confidence: 0,
@@ -129,8 +152,8 @@ async function classify(description, merchantName, tenantId, reviewThreshold = 0
     }
 
     logger.info(
-      `LLM classified "${description}" → categoryId ${llmResult.categoryId} ` +
-      `(confidence: ${llmResult.confidence.toFixed(2)}, reason: ${llmResult.reasoning})`
+      `LLM → categoryId ${llmResult.categoryId} ` +
+      `(confidence: ${llmResult.confidence.toFixed(2)}, tenant ${tenantId})`
     );
 
     return {
@@ -140,8 +163,8 @@ async function classify(description, merchantName, tenantId, reviewThreshold = 0
       reasoning: llmResult.reasoning || null,
     };
   } catch (error) {
-    logger.error(`LLM classification failed for "${description}": ${error.message}`);
-    throw new Error(`All classification tiers failed for "${description}": ${error.message}`);
+    logger.error(`LLM classification failed (tenant ${tenantId}): ${describeError(error)}`);
+    throw toClassificationError(error);
   }
 }
 
@@ -351,9 +374,9 @@ async function recordFeedback(description, categoryId, tenantId, transactionId =
   try {
     // 1. Update the in-memory cache immediately — next EXACT_MATCH lookup will hit
     addDescriptionEntry(description, categoryId, tenantId);
-    logger.info(`Feedback recorded for tenant ${tenantId}: "${description}" → category ${categoryId}`);
+    logger.info(`Feedback recorded for tenant ${tenantId} → category ${categoryId}`);
   } catch (error) {
-    logger.error(`recordFeedback cache update failed for "${description}": ${error.message}`);
+    logger.error(`recordFeedback cache update failed (tenant ${tenantId}, category ${categoryId}): ${describeError(error)}`);
   }
 
   // 2 + 3. Fire-and-forget: generate embedding → upsert tenant + global embeddings
@@ -373,12 +396,12 @@ async function recordFeedback(description, categoryId, tenantId, transactionId =
         }
       } catch (globalErr) {
         // Non-fatal — global embeddings build up over time
-        logger.warn(`GlobalEmbedding upsert failed for "${description}": ${globalErr.message}`);
+        logger.warn(`GlobalEmbedding upsert failed (tenant ${tenantId}, category ${categoryId}): ${describeError(globalErr)}`);
       }
     })
     .catch((error) => {
       // Non-fatal — vector tier will build up over time; Tier 1 already updated above
-      logger.warn(`Embedding upsert failed for "${description}" (tenant ${tenantId}): ${error.message}`);
+      logger.warn(`Embedding upsert failed (tenant ${tenantId}, category ${categoryId}): ${describeError(error)}`);
     });
 }
 

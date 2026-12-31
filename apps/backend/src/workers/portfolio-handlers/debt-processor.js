@@ -3,6 +3,7 @@ const prisma = require('../../../prisma/prisma.js');
 const logger = require('../../utils/logger');
 const { getOrCreateCurrencyRate, getAllStoredRates } = require('../../services/currencyService');
 const { buildDebtSchedule, createRateResolver } = require('../../utils/debtSchedule');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const BATCH_SIZE = 500;
 // A loan that started decades ago rewrites thousands of rows per run.
@@ -43,7 +44,7 @@ async function loadRateResolvers(debts) {
             await getOrCreateCurrencyRate(today, currency, 'USD', {});
         } catch (error) {
             // e.g. a unique-key clash with a parallel job storing the same rate.
-            logger.warn(`[Debt] Could not refresh today's ${currency}-USD rate; using stored rates.`, { error: error.message });
+            logger.warn(`[Debt] Could not refresh today's ${currency}-USD rate; using stored rates.`, { error: describeError(error) });
         }
         try {
             resolvers.set(currency, createRateResolver(await getAllStoredRates(currency, 'USD')));
@@ -161,8 +162,7 @@ const processDebts = async (job) => {
             logger.error(`[Debt] Failed to recalculate debt ${debt.id}; its previous values are kept.`, {
                 tenantId,
                 assetId: debt.id,
-                error: error.message,
-                stack: error.stack,
+                error: describeError(error),
             });
         }
     }
