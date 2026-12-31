@@ -261,6 +261,43 @@ describe('AuthPage', () => {
       );
     });
   });
+  // Claim mode (#162).
+  describe('claiming a new instance', () => {
+    const NOTICE =
+      'This Bliss is new. The first account created here will own it. After that, people will need an invite to join.';
+    const openSignUp = () => {
+      renderAuthPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Sign Up' }));
+    };
+
+    it('shows only the ownership notice while the instance is unclaimed', () => {
+      vi.mocked(useSignupMode).mockReturnValue({ inviteOnly: false, claimable: true });
+      openSignUp();
+      expect(screen.getByTestId('claim-notice')).toHaveTextContent(NOTICE);
+      expect(screen.queryByTestId('invite-only-notice')).not.toBeInTheDocument();
+    });
+
+    it('shows only the invite-only notice once it is claimed', () => {
+      vi.mocked(useSignupMode).mockReturnValue({ inviteOnly: true });
+      openSignUp();
+      expect(screen.getByTestId('invite-only-notice')).toBeInTheDocument();
+      expect(screen.queryByTestId('claim-notice')).not.toBeInTheDocument();
+    });
+
+    it('shows neither notice in open mode', () => {
+      openSignUp();
+      expect(screen.queryByTestId('claim-notice')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('invite-only-notice')).not.toBeInTheDocument();
+    });
+
+    it.each([['en', en], ['es', es], ['fr', fr], ['pt', pt], ['it', it_]])(
+      'has the notice in the %s locale',
+      (_loc, dict) => {
+        expect(typeof (dict as unknown as Record<string, unknown>)[NOTICE]).toBe('string');
+      },
+    );
+  });
+
   // Invite-only sign-up (#99).
   describe('invite-only sign-up', () => {
     const NOTICE = 'This Bliss instance is invite-only. Use the email address you were invited with.';

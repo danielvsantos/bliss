@@ -2307,6 +2307,7 @@ const fr = {
 
   // Invite-only sign-up (task #99)
   "This Bliss instance is invite-only. Use the email address you were invited with.": "Cette instance de Bliss est sur invitation uniquement. Utilisez l'adresse e-mail avec laquelle vous avez été invité.",
+  "This Bliss is new. The first account created here will own it. After that, people will need an invite to join.": "Ce Bliss est nouveau. Le premier compte créé ici en sera le propriétaire. Ensuite, il faudra une invitation pour le rejoindre.",
   "This email hasn't been invited to this Bliss instance. Ask the person who runs it for an invite.": "Cette adresse e-mail n'a pas été invitée sur cette instance de Bliss. Demandez une invitation à la personne qui la gère.",
   "Sign up with Google": "S'inscrire avec Google",
   "or continue with email": "ou continuer avec l'e-mail",

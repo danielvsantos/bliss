@@ -36,6 +36,19 @@ export async function register() {
       instrumentations: [getNodeAutoInstrumentations()],
     });
     sdk.start();
+
+    // Claim mode (#162): an instance that already has workspaces is recorded as
+    // claimed now, so it stays closed even if they are all deleted before the
+    // next sign-up attempt. A failure must not stop startup: every sign-up
+    // repeats the check and refuses when it cannot be made.
+    try {
+      const { recordExistingInstance } = await import('./services/signupGate.service.js');
+      await recordExistingInstance();
+    } catch (error) {
+      console.error('[signup] could not record the instance claim state:', error?.code ?? error?.name);
+      const { captureException } = await import('@sentry/nextjs');
+      captureException(error);
+    }
   }
 
   if (process.env.NEXT_RUNTIME === 'edge') {

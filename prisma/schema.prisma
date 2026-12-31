@@ -112,6 +112,21 @@ model SignupInvite {
   @@index([usedAt])
 }
 
+/// Records that a SIGNUP_MODE=claim instance is taken (#162). GLOBAL table with
+/// at most one row (primary key plus a raw CHECK "id" = 1 in the migration):
+/// the second deliberate exception to "every query includes tenantId". Only
+/// apps/api/services/signupGate.service.js reads or writes it, and only in
+/// claim mode.
+///
+/// `claimedByTenantId` has no relation, on purpose: the record must survive the
+/// deletion of the claiming workspace, so it can name a tenant that no longer
+/// exists. NULL means only "already in use when claim mode was turned on".
+model InstanceClaim {
+  id                Int      @id @default(1)
+  claimedAt         DateTime @default(now())
+  claimedByTenantId String?
+}
+
 model User {
   id        String   @id @default(cuid())
   email     String   @unique

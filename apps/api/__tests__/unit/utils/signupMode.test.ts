@@ -40,6 +40,14 @@ describe('getSignupMode / isInviteOnly', () => {
     expect(isUnknownSignupMode()).toBe(false);
   });
 
+  // isInviteOnly() is true so that a caller without claim logic stays closed.
+  it.each([['claim'], [' CLAIM ']])('is claim, and not open, for %j', (value) => {
+    process.env.SIGNUP_MODE = value;
+    expect(getSignupMode()).toBe('claim');
+    expect(isInviteOnly()).toBe(true);
+    expect(isUnknownSignupMode()).toBe(false);
+  });
+
   // A typo must lock sign-up, never silently leave it open.
   it.each([['invite-only'], ['closed'], ['true'], ['opn']])('fails closed for the unknown value %j', (value) => {
     process.env.SIGNUP_MODE = value;
@@ -76,6 +84,20 @@ describe('validateEnv SIGNUP_MODE warnings', () => {
     process.env.SIGNUP_MODE = 'invite_only';
     delete process.env.ADMIN_API_KEY;
     expect(warnings().some((w) => w.includes('ADMIN_API_KEY is not set'))).toBe(true);
+  });
+
+  it('warns when claim mode has no ADMIN_API_KEY, and not about the value', () => {
+    process.env.SIGNUP_MODE = 'claim';
+    delete process.env.ADMIN_API_KEY;
+    const out = warnings().filter((w) => w.includes('SIGNUP_MODE'));
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain('SIGNUP_MODE is claim but ADMIN_API_KEY is not set — invites cannot be managed');
+  });
+
+  it('says nothing about sign-up in claim mode with an ADMIN_API_KEY', () => {
+    process.env.SIGNUP_MODE = 'claim';
+    process.env.ADMIN_API_KEY = 'k';
+    expect(warnings().some((w) => w.includes('SIGNUP_MODE'))).toBe(false);
   });
 
   it('says nothing about sign-up in open mode', () => {

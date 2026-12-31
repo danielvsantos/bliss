@@ -211,7 +211,8 @@ paths:
           description: Bad Request (e.g., missing fields, invalid email)
         '403':
           description: >
-            Invite-only mode (SIGNUP_MODE=invite_only, or any unknown value):
+            Invite-only mode (SIGNUP_MODE=invite_only, or any unknown value), or
+            claim mode (SIGNUP_MODE=claim) once the instance is claimed:
             the email has no unused sign-up invite. Checked before the
             existing-user check, so a registered email without an invite gets
             this exact response too (no account-existence oracle). The body is
@@ -235,7 +236,8 @@ paths:
       summary: Public sign-up mode flag
       description: >
         Tells the SPA whether this instance is invite-only so the auth page can
-        show a notice on the Sign Up tab. Returns only `inviteOnly` (no counts,
+        show a notice on the Sign Up tab. Returns `inviteOnly`, plus `claimable`
+        only while a claim-mode instance has no owner yet (no ids, counts,
         emails or environment details). Informational: the server enforces the
         gate on sign-up itself. Integration tokens are refused (403).
       tags:
@@ -249,6 +251,7 @@ paths:
               schema:
                 type: string
                 example: 'public, max-age=60'
+              description: '`no-store` while the instance is claimable.'
           content:
             application/json:
               schema:
@@ -259,8 +262,28 @@ paths:
                   inviteOnly:
                     type: boolean
                     example: true
+                  claimable:
+                    type: boolean
+                    enum: [true]
+                    description: >
+                      Present only in claim mode (SIGNUP_MODE=claim) while
+                      nobody owns the instance: the next sign-up will.
         '405':
           description: Method Not Allowed (GET only)
+        '429':
+          description: >
+            Too many requests (claim mode only). Body { error, code: RATE_LIMITED }.
+        '503':
+          description: >
+            The claim state could not be read (claim mode only). Sign-up is
+            refused too while this lasts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
 
   /api/auth/signin:
     post:

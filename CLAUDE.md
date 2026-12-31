@@ -22,7 +22,7 @@ Monorepo with four services behind a single `.env` file:
 
 Bumping the compose image is **not** a drop-in change: a `PGDATA` directory initialised by PG16 will not start under PG18 (`database files are incompatible with server`), so every existing self-host volume needs a dump/restore or `pg_upgrade` first.
 
-**Multi-tenancy:** Query-level isolation. Every Prisma query must include `tenantId`. No RLS. (Sole deliberate exception: the global `SignupInvite` table — see "Invite-only sign-up".)
+**Multi-tenancy:** Query-level isolation. Every Prisma query must include `tenantId`. No RLS. (Two deliberate exceptions: the global `SignupInvite` and `InstanceClaim` tables — see "Invite-only sign-up" and "Claim mode".)
 
 ## Critical rules
 
@@ -107,10 +107,10 @@ Open http://localhost:8080. `./scripts/setup.sh` prompts for an LLM provider (Ge
 
 | Scope | Command | Framework | Notes |
 |-------|---------|-----------|-------|
-| All | `pnpm test` | -- | 6,207 tests |
-| API | `pnpm test:api` | Vitest (ESM) | 2,814 tests (unit + integration) |
+| All | `pnpm test` | -- | 6,256 tests |
+| API | `pnpm test:api` | Vitest (ESM) | 2,854 tests (unit + integration) |
 | Backend | `pnpm test:backend` | Jest (CJS) | 1,670 tests (unit + integration) |
-| Frontend | `pnpm test:web` | Vitest + RTL | 1,723 tests |
+| Frontend | `pnpm test:web` | Vitest + RTL | 1,732 tests |
 
 Coverage thresholds: 70% lines, 70% functions, 60% branches.
 
@@ -216,13 +216,22 @@ Per-tenant "is my data still updating?" status, so users and agents can tell whe
 
 ### Invite-only sign-up (#99)
 
-`SIGNUP_MODE=invite_only` lets an operator host Bliss for a known group. Unset / empty / `open` (the default) changes nothing; **any other value fails closed to invite_only** with a boot warning (`apps/api/utils/signupMode.js` is the only reader, evaluated per request).
+`SIGNUP_MODE=invite_only` lets an operator host Bliss for a known group. Unset / empty / `open` (the default) changes nothing; `claim` is described below; **any other value fails closed to invite_only** with a boot warning (`apps/api/utils/signupMode.js` is the only reader, evaluated per request).
 
 - **Gate on both tenant-creating paths, never on sign-in:** `POST /api/auth/signup` (checked **before** the existing-user check, so a registered email without an invite gets the same `403 SIGNUP_INVITE_REQUIRED` as an unknown one — no account-existence oracle) and the create branch of `AuthService.findOrCreateGoogleUser` (→ `/auth?error=signup_invite_required`).
-- **`SignupInvite` is a global table — the one deliberate exception to "every query includes `tenantId`"** (an invite exists before its tenant). `email` is deterministically encrypted like `User.email` (registered in `encryptedFields` **and** `ROTATION_COVERAGE`), so always go through `services/signupInvite.service.js`, which normalizes (trim + lowercase, no dot/plus folding) on every read and write. A plaintext SQL insert never matches.
+- **`SignupInvite` is a global table — a deliberate exception to "every query includes `tenantId`"** (an invite exists before its tenant). `email` is deterministically encrypted like `User.email` (registered in `encryptedFields` **and** `ROTATION_COVERAGE`), so always go through `services/signupInvite.service.js`, which normalizes (trim + lowercase, no dot/plus folding) on every read and write. A plaintext SQL insert never matches.
 - **Single-use, atomic:** consumed inside the tenant `$transaction` by a conditional `updateMany … usedAt: null` requiring `count === 1`; concurrent sign-ups create at most one tenant. `usedByTenantId` → `Tenant` `onDelete: SetNull`.
-- **Operator tooling only (no UI, no MCP):** `GET|POST|DELETE /api/admin/invites` (`ADMIN_API_KEY`, also on `INTEGRATION_DENYLIST`) and `apps/api/scripts/manage-invites.mjs add|list|revoke` over HTTP. The SPA reads the public `GET /api/auth/signup-mode` → `{ inviteOnly }` only.
+- **Operator tooling only (no UI, no MCP):** `GET|POST|DELETE /api/admin/invites` (`ADMIN_API_KEY`, also on `INTEGRATION_DENYLIST`) and `apps/api/scripts/manage-invites.mjs add|list|revoke` over HTTP. The SPA reads the public `GET /api/auth/signup-mode` → `{ inviteOnly }` only (plus `claimable: true` on an unclaimed instance).
 - Logs never carry the plaintext email: `signup_invite_rejected { path, emailFp }`, `signup_invite_consumed { inviteId, tenantId, path }`.
+
+#### Claim mode (#162)
+
+`SIGNUP_MODE=claim`: open until the first tenant exists, then exactly `invite_only`, for good. Made for one-click instances (`ADMIN_API_KEY` must be set too, or nobody can be invited).
+
+- **One gate for both tenant-creating paths:** `services/signupGate.service.js` — `getSignupGate()` before the transaction, `admitTenantInTx()` right after `tx.tenant.create`, `logAdmission()` after commit. Any new code that creates a tenant must use it.
+- **`InstanceClaim` is the second global table**, at most one row (raw `CHECK`). Inserting it inside the tenant transaction **is** the lock (`ON CONFLICT DO NOTHING`). `claimedByTenantId` deliberately has no FK: it outlives its tenant, and `NULL` means only "already in use when claim mode was turned on" (recorded at API startup and on every check).
+- **Fails closed, never cached:** the gate doesn't catch DB errors. Other modes never touch the table. `isInviteOnly()` is true for `claim`.
+- Tests need an empty database: `__tests__/helpers/isolatedDatabase.ts` creates and drops one; import app modules dynamically after it.
 
 See [`docs/specs/api/01-user-identity.md`](docs/specs/api/01-user-identity.md#invite-only-gate-99) and [`docs/specs/api/11-admin-api.md`](docs/specs/api/11-admin-api.md#invite-only-sign-up-allowlist).
 
@@ -412,7 +421,7 @@ All services read from a single `.env` file at the repo root. Run `./scripts/set
 
 **Optional integrations (degrade gracefully):**
 - Google OAuth: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` — enables Google Sign-In; email/password auth works without it
-- Sign-up: `SIGNUP_MODE` (`open` default | `invite_only`; unknown values fail closed to `invite_only`). Invites are managed with `ADMIN_API_KEY` (see "Invite-only sign-up")
+- Sign-up: `SIGNUP_MODE` (`open` default | `invite_only` | `claim`; unknown values fail closed to `invite_only`). Invites are managed with `ADMIN_API_KEY` (see "Invite-only sign-up")
 - Plaid: `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV`, `PLAID_WEBHOOK_URL`, `PLAID_HISTORY_DAYS`
 - eToro copy trading (#143): no env vars — each tenant admin adds their own eToro Read key in Settings
 - Enable Banking (#132): credentials are per tenant (Settings → Bank sync, #148), no env vars; optional server-wide `ENABLE_BANKING_REDIRECT_URL`, `ENABLE_BANKING_SYNC_TIMES`, `ENABLE_BANKING_DAILY_BUDGET` — on both API and backend. `ENABLE_BANKING_APP_ID` / `ENABLE_BANKING_PRIVATE_KEY(_PATH)` are retired and ignored

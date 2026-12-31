@@ -61,7 +61,7 @@ The check is length only — deliberately no entropy heuristic, which produces f
 | `JWT_SECRET_PREVIOUS` | No | -- | Set during JWT secret rotation. Tokens signed with the previous secret remain valid until they expire. |
 | `NEXTAUTH_SECRET` | Yes | -- | Secret used by NextAuth.js for session cookie signing. Minimum 32 characters. |
 | `INTERNAL_API_KEY` | Yes | -- | Shared secret for server-to-server calls between the API layer and the backend service. Must be identical in both services. Minimum 32 characters. Compared in constant time by the backend's `apiKeyAuth` middleware. |
-| `ADMIN_API_KEY` | No | -- | Operator credential for administrative and diagnostic endpoints, sent as the `x-admin-key` header. Distinct from `INTERNAL_API_KEY` on purpose: that one authenticates service-to-service calls, this one authenticates a human operator running scripts, so a service compromise does not confer admin. **Fails closed** — while unset, every route guarding on it rejects all requests. Guards `/api/admin/default-categories*`, `/api/admin/invites` (invite-only sign-up allowlist), `/api/plaid/items/hard-delete` and `/api/runtime`. Compared in constant time. |
+| `ADMIN_API_KEY` | No | -- | Operator credential for administrative and diagnostic endpoints, sent as the `x-admin-key` header. Distinct from `INTERNAL_API_KEY` on purpose: that one authenticates service-to-service calls, this one authenticates a human operator running scripts, so a service compromise does not confer admin. **Fails closed** — while unset, every route guarding on it rejects all requests. Guards `/api/admin/default-categories*`, `/api/admin/invites` (invite-only sign-up allowlist; needed by `SIGNUP_MODE=invite_only` and `claim`), `/api/plaid/items/hard-delete` and `/api/runtime`. Compared in constant time. |
 
 ## API Layer (Next.js)
 
@@ -70,7 +70,7 @@ The check is length only — deliberately no entropy heuristic, which produces f
 | `NEXTAUTH_URL` | Yes | `http://localhost:3000` | Full public URL of the Next.js API layer. Used by NextAuth for callback URLs. **Must be `https://` for Google OAuth to work** (Google rejects plain-HTTP redirect URIs). |
 | `BACKEND_URL` | Yes | `http://localhost:3001` | Internal URL of the Express backend service. Used for server-to-server event dispatch and proxy routes. Not exposed to the browser. |
 | `COOKIE_DOMAIN` | No | -- | Cookie domain for cross-subdomain auth (e.g., `.bliss.finance`). Leave empty for localhost development. |
-| `SIGNUP_MODE` | No | `open` | Who may create a new account (tenant). `open` (default when unset or empty): anyone. `invite_only`: only an email with an unused `SignupInvite` (matched after trim + lowercase, no dot/plus folding), on both email/password sign-up and Google first sign-in; each invite creates one tenant. **Any other non-empty value is treated as `invite_only` (fails closed)** and logs a boot warning. Read per request, so changing it needs no rebuild. Existing users always sign in. Manage invites with `ADMIN_API_KEY` via `/api/admin/invites` or `node apps/api/scripts/manage-invites.mjs add|list|revoke`. See [Invite-only sign-up](#invite-only-sign-up). |
+| `SIGNUP_MODE` | No | `open` | Who may create a new account (tenant). `open` (default when unset or empty): anyone. `invite_only`: only an email with an unused `SignupInvite` (matched after trim + lowercase, no dot/plus folding), on both email/password sign-up and Google first sign-in; each invite creates one tenant. `claim`: open until the first tenant is created, then the same as `invite_only`, permanently. **Any other non-empty value is treated as `invite_only` (fails closed)** and logs a boot warning. Read per request, so changing it needs no rebuild. Existing users always sign in. Manage invites with `ADMIN_API_KEY` via `/api/admin/invites` or `node apps/api/scripts/manage-invites.mjs add|list|revoke`. See [Invite-only sign-up](#invite-only-sign-up). |
 
 ### Google OAuth and cross-domain deployments
 
@@ -97,6 +97,18 @@ node apps/api/scripts/manage-invites.mjs revoke ana@example.com
 ```
 
 A direct SQL insert does **not** work: the email column is encrypted. An address without an unused invite gets `403 SIGNUP_INVITE_REQUIRED` on email/password sign-up and `/auth?error=signup_invite_required` on Google first sign-in, with a generic message that never reveals the list. The SPA reads the public `GET /api/auth/signup-mode` (`{ inviteOnly }` only) to show an invite-only notice on the Sign Up tab. API: [`docs/specs/api/11-admin-api.md`](specs/api/11-admin-api.md#invite-only-sign-up-allowlist).
+
+### Claim mode
+
+`SIGNUP_MODE=claim` is for a new instance on a public address. The first account created owns the instance and needs no invite. From that moment every new account needs an invite, exactly as in `invite_only`. No restart or setting change is needed.
+
+- **It never reopens by itself.** The claim is stored in the database (`InstanceClaim`: when, and by which tenant). It survives restarts, upgrades and the deletion of any or every tenant.
+- **An instance that already has tenants counts as claimed.** Switching it to `claim` closes it at once. The record then names no tenant.
+- **If the claim cannot be read, nobody can sign up.** Email sign-up returns `500`, Google sign-in returns to `/auth?error=oauth_failed`.
+- **Set `ADMIN_API_KEY` too.** Without it nobody can be invited after the claim; the API warns about this at startup.
+- **Older versions treat `claim` as `invite_only`**, so rolling back keeps the instance closed.
+
+While the instance is unclaimed, `GET /api/auth/signup-mode` also returns `claimable: true`, and the Sign Up tab says that the first account will own this Bliss. To recover access, see [Taking your instance back](guides/multi-tenant-deployment.md#taking-your-instance-back).
 
 ## Backend Service (Express)
 

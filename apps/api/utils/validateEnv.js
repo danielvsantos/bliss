@@ -1,4 +1,4 @@
-import { isInviteOnly, isUnknownSignupMode } from './signupMode.js';
+import { getSignupMode, isInviteOnly, isUnknownSignupMode } from './signupMode.js';
 import { retiredEnvVars } from '@bliss/shared/enablebanking';
 
 const UNSAFE_DEFAULTS = ['your-default-api-key', 'your-secret-key', 'changeme'];
@@ -91,17 +91,18 @@ export function validateEnv() {
     warnings.push('SENTRY_DSN not set — error tracking will be disabled');
   }
 
-  // ─── Sign-up mode (#99) ──────────────────────────────────────────────────
+  // ─── Sign-up mode (#99, #162) ────────────────────────────────────────────
   if (isUnknownSignupMode()) {
     warnings.push(
-      `SIGNUP_MODE="${process.env.SIGNUP_MODE}" is not "open" or "invite_only" — ` +
+      `SIGNUP_MODE="${process.env.SIGNUP_MODE}" is not "open", "invite_only" or "claim" — ` +
         'treated as invite_only (new sign-ups require an invite)'
     );
   }
   if (isInviteOnly() && !process.env.ADMIN_API_KEY) {
     warnings.push(
-      'SIGNUP_MODE is invite_only but ADMIN_API_KEY is not set — invites cannot be managed ' +
-        '(/api/admin/invites), so nobody new can sign up'
+      `SIGNUP_MODE is ${getSignupMode()} but ADMIN_API_KEY is not set — invites cannot be managed ` +
+        '(/api/admin/invites), so nobody new can sign up' +
+        (getSignupMode() === 'claim' ? ' once the first account has claimed this instance' : '')
     );
   }
 

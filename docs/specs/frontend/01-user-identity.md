@@ -62,6 +62,11 @@ Note: The register form does **not** include a confirm-password field. Instead, 
 - A sign-up rejected with `code: 'SIGNUP_INVITE_REQUIRED'` (`AuthContext.signUp` now keeps the API's `code` on the thrown `Error`) shows the localized "This email hasn't been invited to this Bliss instance. Ask the person who runs it for an invite." instead of the server's English message. The Google path arrives as `?error=signup_invite_required` and renders the same message in the OAuth rejection banner (`OAUTH_ERROR_KEYS`).
 - Both strings exist in en/es/fr/pt/it.
 
+### Claiming a new instance (#162):
+- While a `SIGNUP_MODE=claim` instance has no owner, `useSignupMode()` also returns `claimable: true` (otherwise `undefined`). The Sign Up form then shows a notice in the same place and style (`data-testid="claim-notice"`): "This Bliss is new. The first account created here will own it. After that, people will need an invite to join."
+- After the claim the API stops sending `claimable` and reports `inviteOnly: true`, so the invite-only notice above takes its place. The two are never shown together.
+- The string exists in en/es/fr/pt/it.
+
 ### Key Functions:
 - **`onLoginSubmit(values)`** (inside `SignInForm`):
     - Calls the `signIn` function from `useAuth()`.

@@ -225,6 +225,7 @@ The database has 65+ migrations managed by Prisma. Key models:
 
 ```
   SignupInvite   (global, no tenant: the invite-only sign-up allowlist)
+  InstanceClaim  (global, at most one row: who claimed this instance, claim mode only)
 
   Tenant
     |--- User (1:N)
@@ -515,7 +516,7 @@ services:
 
 ### Isolation Model
 
-Bliss uses **query-level tenant isolation** (shared database, shared schema). The one deliberate exception is the global `SignupInvite` table, which holds the optional invite-only sign-up allowlist and exists before the tenant it will create. It is reachable only through operator tooling (`ADMIN_API_KEY`), never through tenant-scoped routes or MCP:
+Bliss uses **query-level tenant isolation** (shared database, shared schema). There are two deliberate exceptions, both global tables. `SignupInvite` holds the optional invite-only sign-up allowlist and exists before the tenant it will create; it is reachable only through operator tooling (`ADMIN_API_KEY`). `InstanceClaim` holds at most one row, recording that a `SIGNUP_MODE=claim` instance is taken; only the sign-up gate reads or writes it. Neither is reachable through tenant-scoped routes or MCP:
 
 ```
   Request arrives
@@ -616,7 +617,7 @@ All services read from a single `.env` file at the repo root. Run `./scripts/set
 | GCS_BUCKET_NAME             | --               | Google Cloud Storage bucket          |
 | REDIS_SKIP_TLS_CHECK        | false            | Skip TLS verification (dev only)    |
 | COOKIE_DOMAIN               | --               | Cookie domain for cross-subdomain   |
-| SIGNUP_MODE                 | open             | "open" or "invite_only" (only invited emails can sign up; unknown values fail closed) |
+| SIGNUP_MODE                 | open             | "open", "invite_only" (only invited emails can sign up) or "claim" (the first account owns the instance, then invite-only). Unknown values fail closed |
 | ADMIN_API_KEY               | --               | Operator credential (`x-admin-key`) for admin routes, including managing invites; fails closed when unset |
 
 ---

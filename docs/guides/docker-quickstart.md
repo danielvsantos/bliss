@@ -29,6 +29,19 @@ Open [http://localhost:8080](http://localhost:8080) once all containers are heal
 
 ![Onboarding wizard](/images/onboarding.png)
 
+## Close sign-up on a public server
+
+By default anyone who can open the page can create an account. If your server is reachable from the internet, set these in `.env` before the first start:
+
+```bash
+SIGNUP_MODE=claim
+ADMIN_API_KEY=<output of: openssl rand -base64 48>
+```
+
+The first account you create then owns the instance, and everyone after it needs an invite. Apply a later change with `docker compose up -d api`. See [Claim mode](/docs/guides/multi-tenant-deployment#claim-mode) for inviting people and for getting back in.
+
+> **Upgrading:** Docker Compose used to ignore `SIGNUP_MODE` and `ADMIN_API_KEY` in `.env`. They now take effect, so check both values before you upgrade. `ADMIN_API_KEY` also enables the other operator routes.
+
 ## What's running
 
 | Container | Port | Role |
