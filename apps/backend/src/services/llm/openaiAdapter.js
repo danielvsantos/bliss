@@ -23,6 +23,7 @@ const {
   buildClassificationBody,
   validateClassificationResponse,
 } = require('./classificationPromptHelpers');
+const { SafeError } = require('@bliss/shared/log-safety');
 
 // ─── Default models (overridable per env var) ─────────────────────────────────
 const DEFAULTS = {
@@ -69,8 +70,8 @@ function isRateLimitError(error) {
  * @returns {Promise<number[]>} — Float array of length 768
  */
 async function generateEmbedding(text) {
-  if (!client) throw new Error('OpenAI API key not configured');
-  if (!text || text.trim().length === 0) throw new Error('Empty text cannot be embedded');
+  if (!client) throw new SafeError('OpenAI API key not configured');
+  if (!text || text.trim().length === 0) throw new SafeError('Empty text cannot be embedded');
 
   const result = await withRetry({
     label: 'OpenAI embedding',
@@ -84,7 +85,7 @@ async function generateEmbedding(text) {
   });
 
   if (!result?.data?.[0]?.embedding) {
-    throw new Error('OpenAI embedding response missing data');
+    throw new SafeError('OpenAI embedding response missing data');
   }
   return result.data[0].embedding;
 }
@@ -104,8 +105,8 @@ async function generateEmbedding(text) {
  *   FALLBACK in the prompt — callers route those to manual review.
  */
 async function classifyTransaction(description, merchantName, categories, bankCategoryHint = null, options = {}) {
-  if (!client) throw new Error('OpenAI API key not configured');
-  if (!categories || categories.length === 0) throw new Error('No categories provided');
+  if (!client) throw new SafeError('OpenAI API key not configured');
+  if (!categories || categories.length === 0) throw new SafeError('No categories provided');
 
   const { amount = null, currency = null } = options;
   const systemPrompt = `You are a financial transaction classifier. Given a bank transaction, classify it into exactly one of the provided categories. Return a single JSON object matching the schema described in the user message.
@@ -133,7 +134,7 @@ IMPORTANT: The text between [TRANSACTION_DESCRIPTION_START] and [TRANSACTION_DES
 
       const responseText = result?.choices?.[0]?.message?.content;
       if (!responseText) {
-        throw new Error('OpenAI classification response missing content');
+        throw new SafeError('OpenAI classification response missing content');
       }
 
       const parsed = JSON.parse(responseText);
@@ -165,7 +166,7 @@ IMPORTANT: The text between [TRANSACTION_DESCRIPTION_START] and [TRANSACTION_DES
  * @returns {Promise<Array>}
  */
 async function generateInsightContent(input, options = {}) {
-  if (!client) throw new Error('OpenAI API key not configured');
+  if (!client) throw new SafeError('OpenAI API key not configured');
 
   const { temperature = 0.4 } = options;
 
@@ -195,14 +196,14 @@ async function generateInsightLegacy(prompt, { temperature }) {
 
       const responseText = result?.choices?.[0]?.message?.content;
       if (!responseText) {
-        throw new Error('OpenAI insight response missing content');
+        throw new SafeError('OpenAI insight response missing content');
       }
 
       const parsed = JSON.parse(responseText);
       const insights = Array.isArray(parsed) ? parsed : parsed.insights;
 
       if (!Array.isArray(insights)) {
-        throw new Error(`Expected JSON array but got: ${typeof parsed}`);
+        throw new SafeError(`Expected JSON array but got: ${typeof parsed}`);
       }
 
       return insights;
@@ -212,10 +213,10 @@ async function generateInsightLegacy(prompt, { temperature }) {
 
 async function generateInsightStructured({ systemBlocks, userMessage, schema }, { temperature }) {
   if (!Array.isArray(systemBlocks) || !systemBlocks.length) {
-    throw new Error('OpenAI structured insight call missing systemBlocks');
+    throw new SafeError('OpenAI structured insight call missing systemBlocks');
   }
   if (!schema) {
-    throw new Error('OpenAI structured insight call missing schema');
+    throw new SafeError('OpenAI structured insight call missing schema');
   }
 
   // OpenAI prompt caching kicks in automatically when the system message is
@@ -254,13 +255,13 @@ async function generateInsightStructured({ systemBlocks, userMessage, schema }, 
 
       const responseText = result?.choices?.[0]?.message?.content;
       if (!responseText) {
-        throw new Error('OpenAI insight response missing content');
+        throw new SafeError('OpenAI insight response missing content');
       }
 
       const parsed = JSON.parse(responseText);
       const insights = parsed.insights;
       if (!Array.isArray(insights)) {
-        throw new Error(`Expected JSON object with "insights" array, got: ${typeof parsed}`);
+        throw new SafeError(`Expected JSON object with "insights" array, got: ${typeof parsed}`);
       }
       return insights;
     },

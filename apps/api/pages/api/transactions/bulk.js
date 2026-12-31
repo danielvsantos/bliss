@@ -7,6 +7,7 @@ import { produceEvent } from '../../../utils/produceEvent.js';
 import { eventOrigin } from '../../../utils/eventOrigin.js';
 import { withAuth } from '../../../utils/withAuth.js';
 import { fetchWithTimeout } from '../../../utils/fetchWithTimeout.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3001';
 const BACKEND_API_KEY = process.env.INTERNAL_API_KEY;
@@ -167,7 +168,7 @@ async function handlePatch(req, res) {
       headers: { 'Content-Type': 'application/json', 'x-api-key': BACKEND_API_KEY },
       body: JSON.stringify({ tenantId, entries: feedbackEntries }),
     }, 25000).catch((err) => {
-      console.warn(`Bulk recategorise batch feedback error: ${err.message}`);
+      console.warn(`Bulk recategorise batch feedback error: ${describeError(err)}`);
       if (err.name !== 'AbortError') {
         Sentry.captureException(err, { extra: { eventType: 'feedback-batch', count: feedbackEntries.length } });
       }

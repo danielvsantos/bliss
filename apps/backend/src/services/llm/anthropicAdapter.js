@@ -27,6 +27,7 @@ const {
   buildClassificationBody,
   validateClassificationResponse,
 } = require('./classificationPromptHelpers');
+const { SafeError } = require('@bliss/shared/log-safety');
 
 // ─── Default models (overridable per env var) ─────────────────────────────────
 const DEFAULTS = {
@@ -94,7 +95,7 @@ function extractResponseText(response) {
  * descriptive error if something slips through.
  */
 async function generateEmbedding(_text) {
-  throw new Error(
+  throw new SafeError(
     'Anthropic does not support embeddings. Set EMBEDDING_PROVIDER=gemini or openai.'
   );
 }
@@ -114,8 +115,8 @@ async function generateEmbedding(_text) {
  *   FALLBACK in the prompt — callers route those to manual review.
  */
 async function classifyTransaction(description, merchantName, categories, bankCategoryHint = null, options = {}) {
-  if (!client) throw new Error('Anthropic API key not configured');
-  if (!categories || categories.length === 0) throw new Error('No categories provided');
+  if (!client) throw new SafeError('Anthropic API key not configured');
+  if (!categories || categories.length === 0) throw new SafeError('No categories provided');
 
   const { amount = null, currency = null } = options;
   const systemPrompt = `You are a financial transaction classifier. Given a bank transaction, classify it into exactly one of the provided categories.
@@ -143,7 +144,7 @@ Wrap the JSON object in <json>…</json> tags.`;
 
       const responseText = extractResponseText(response);
       if (!responseText) {
-        throw new Error('Anthropic classification response missing text content');
+        throw new SafeError('Anthropic classification response missing text content');
       }
 
       const parsed = extractJson(responseText);
@@ -170,7 +171,7 @@ Wrap the JSON object in <json>…</json> tags.`;
  * @returns {Promise<Array>}
  */
 async function generateInsightContent(input, options = {}) {
-  if (!client) throw new Error('Anthropic API key not configured');
+  if (!client) throw new SafeError('Anthropic API key not configured');
 
   const { temperature = 0.4 } = options;
 
@@ -207,13 +208,13 @@ async function generateInsightLegacy(prompt, { temperature }) {
 
       const responseText = extractResponseText(response);
       if (!responseText) {
-        throw new Error('Anthropic insight response missing text content');
+        throw new SafeError('Anthropic insight response missing text content');
       }
 
       const parsed = extractJson(responseText);
       const insights = Array.isArray(parsed) ? parsed : parsed?.insights;
       if (!Array.isArray(insights)) {
-        throw new Error(`Expected JSON array but got: ${typeof parsed}`);
+        throw new SafeError(`Expected JSON array but got: ${typeof parsed}`);
       }
       return insights;
     },
@@ -222,10 +223,10 @@ async function generateInsightLegacy(prompt, { temperature }) {
 
 async function generateInsightStructured({ systemBlocks, userMessage, schema }, { temperature }) {
   if (!Array.isArray(systemBlocks) || !systemBlocks.length) {
-    throw new Error('Anthropic structured insight call missing systemBlocks');
+    throw new SafeError('Anthropic structured insight call missing systemBlocks');
   }
   if (!schema) {
-    throw new Error('Anthropic structured insight call missing schema');
+    throw new SafeError('Anthropic structured insight call missing schema');
   }
 
   // Each block becomes its own cacheable content item. cache_control:ephemeral
@@ -267,11 +268,11 @@ async function generateInsightStructured({ systemBlocks, userMessage, schema }, 
 
       const toolBlock = (response.content || []).find((b) => b.type === 'tool_use' && b.name === 'submit_insights');
       if (!toolBlock || !toolBlock.input) {
-        throw new Error('Anthropic insight response missing submit_insights tool call');
+        throw new SafeError('Anthropic insight response missing submit_insights tool call');
       }
       const insights = toolBlock.input.insights;
       if (!Array.isArray(insights)) {
-        throw new Error(`Expected insights array in tool input, got: ${typeof insights}`);
+        throw new SafeError(`Expected insights array in tool input, got: ${typeof insights}`);
       }
       return insights;
     },

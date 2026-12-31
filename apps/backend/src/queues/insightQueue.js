@@ -2,6 +2,7 @@ const { Queue } = require('bullmq');
 const { getRedisConnection } = require('../utils/redis');
 const { trackQueue } = require('../utils/activityTracker');
 const logger = require('../utils/logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const INSIGHT_QUEUE_NAME = 'insights';
 
@@ -30,7 +31,7 @@ const getInsightQueue = () => {
         trackQueue(insightQueueInstance);
 
         insightQueueInstance.on('error', (error) => {
-            logger.error('Insight queue error:', { error: error.message });
+            logger.error('Insight queue error:', { error: describeError(error) });
         });
     }
     return insightQueueInstance;

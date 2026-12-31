@@ -5,6 +5,7 @@ import { rateLimiters } from '../../../utils/rateLimit';
 import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../prisma/prisma';
 import { withAuth } from '../../../utils/withAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
     // Rate Limiting
@@ -44,7 +45,7 @@ export default withAuth(async function handler(req, res) {
         }
     } catch (error) {
         Sentry.captureException(error);
-        console.error('API Error:', error);
+        console.error('API Error:', describeError(error));
         res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
             error: 'Server Error',
             ...(process.env.NODE_ENV === 'development' && { details: error.message }),
@@ -134,7 +135,7 @@ async function handlePost(req, res, user) {
         // Surface Plaid-specific error details for easier debugging
         const plaidError = error?.response?.data;
         if (plaidError) {
-            console.error('Plaid API error:', JSON.stringify(plaidError, null, 2));
+            console.error('Plaid API error:', describeError(error));
             return res.status(StatusCodes.BAD_GATEWAY).json({
                 error: 'Plaid API error',
                 plaidErrorType: plaidError.error_type,

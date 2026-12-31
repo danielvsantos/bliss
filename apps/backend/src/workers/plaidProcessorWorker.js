@@ -9,6 +9,7 @@ const { getPlaidProcessingQueue } = require('../queues/plaidProcessingQueue');
 const { isRateLimitError } = require('../services/llm');
 const { computeTransactionHash, buildDuplicateHashSet } = require('../utils/transactionHash');
 const { reportWorkerFailure } = require('../utils/workerFailureReporter');
+const { loadPLimit } = require('../utils/loadPLimit');
 const { trackWorker } = require('../utils/activityTracker');
 const { bankTxLabel } = require('@bliss/shared/bank-tx-label');
 const {
@@ -19,6 +20,7 @@ const {
     PHASE2_CONCURRENCY,
     MANDATORY_ENRICHMENT_HINTS,
 } = require('../config/classificationConfig');
+const { describeError } = require('@bliss/shared/log-safety');
 
 // processingHints that indicate an investment transaction requiring enrichment.
 // MANUAL is deliberately excluded — see the comment on MANDATORY_ENRICHMENT_HINTS
@@ -292,13 +294,13 @@ async function classifyAndStageRow(plaidTx, ctx) {
             // Transient error — leave processed=false so the row is retried on the next job run.
             // The job re-queues itself (see below) after Phase 2 when rate-limited rows exist.
             logger.warn(
-                `Rate limit hit for PlaidTransaction ${plaidTx.id} ("${plaidTx.name}") — deferring to next run`
+                `Rate limit hit for PlaidTransaction ${plaidTx.id} — deferring to next run`
             );
             counters.totalRateLimited++;
             return;
         }
         logger.warn(
-            `classifyAndStageRow failed for PlaidTransaction ${plaidTx.id} ("${plaidTx.name}"): ${classifyError.message}`
+            `classifyAndStageRow failed for PlaidTransaction ${plaidTx.id}: ${describeError(classifyError)}`
         );
         await handleClassificationFailure(plaidTx, classifyError.message, ctx);
     }
@@ -330,7 +332,7 @@ async function recordOutcomeOnSyncLog(syncLogId, plaidItemId, counters) {
             },
         });
     } catch (err) {
-        logger.warn(`Failed to record classification outcome on sync log ${syncLogId}: ${err.message}`);
+        logger.warn(`Failed to record classification outcome on sync log ${syncLogId}: ${describeError(err)}`);
     }
 }
 
@@ -374,8 +376,7 @@ const startPlaidProcessorWorker = () => {
         logger.info(`Starting classification job ${job.name} for Plaid Item: ${job.data.plaidItemId}`);
         const { plaidItemId, source, syncLogId } = job.data;
 
-        // p-limit is ESM-only; dynamic import works inside async CJS functions
-        const { default: pLimit } = await import('p-limit');
+        const pLimit = await loadPLimit();
 
         try {
             // ─── Setup ────────────────────────────────────────────────────────
@@ -495,7 +496,7 @@ const startPlaidProcessorWorker = () => {
             let seedCount = 0;
             const phase1Start = Date.now();
 
-            for (const [normalizedName, rows] of sortedDesc) {
+            for (const [, rows] of sortedDesc) {
                 if (seedCount >= TOP_N_SEEDS) break;
 
                 const rep = rows[0];
@@ -553,13 +554,13 @@ const startPlaidProcessorWorker = () => {
                         }
                         const dedupCount = rows.length - holdIds.length;
                         logger.info(
-                            `[Phase 1] Holding ${holdIds.length} row(s) for "${normalizedName}" ` +
+                            `[Phase 1] Item ${plaidItemId}: holding ${holdIds.length} row(s) ` +
                             `(source=${result.source}, confidence=${result.confidence.toFixed(3)}, seedCount=${seedCount})` +
                             (dedupCount > 0 ? ` — ${dedupCount} duplicate(s) removed` : '')
                         );
                     }
                 } catch (classifyError) {
-                    logger.warn(`Phase 1 classify failed for "${normalizedName}": ${classifyError.message}`);
+                    logger.warn(`Phase 1 classify failed for PlaidTransaction ${rep.id} (${rows.length} row(s), item ${plaidItemId}): ${describeError(classifyError)}`);
                     for (const row of rows) {
                         await handleClassificationFailure(row, classifyError.message, ctx);
                     }
@@ -667,12 +668,12 @@ const startPlaidProcessorWorker = () => {
                         logger.warn(`TRANSACTIONS_IMPORTED event returned ${response.status}`);
                     }
                 } catch (eventErr) {
-                    logger.error(`Failed to emit TRANSACTIONS_IMPORTED after auto-promote: ${eventErr.message}`);
+                    logger.error(`Failed to emit TRANSACTIONS_IMPORTED after auto-promote: ${describeError(eventErr)}`);
                 }
             }
 
         } catch (error) {
-            logger.error(`Error processing Plaid Item ${plaidItemId}: ${error.message}`);
+            logger.error(`Error processing Plaid Item ${plaidItemId}: ${describeError(error)}`);
             throw error;
         }
     }, {

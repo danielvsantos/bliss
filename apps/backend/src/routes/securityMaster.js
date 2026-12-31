@@ -1,4 +1,5 @@
 const express = require('express');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 const router = express.Router();
 const apiKeyAuth = require('../middleware/apiKeyAuth');
 const securityMasterService = require('../services/securityMasterService');
@@ -31,7 +32,7 @@ router.get('/', apiKeyAuth, async (req, res) => {
 
         res.status(200).json(record);
     } catch (error) {
-        logger.error(`SecurityMaster lookup failed for "${symbol}": ${error.message}`);
+        logger.error(`SecurityMaster lookup failed for "${safeSymbol(symbol)}": ${describeError(error)}`);
         res.status(500).json({ error: 'Failed to fetch SecurityMaster record' });
     }
 });
@@ -63,7 +64,7 @@ router.get('/bulk', apiKeyAuth, async (req, res) => {
         const records = await securityMasterService.getBySymbols(symbolList);
         res.status(200).json(records);
     } catch (error) {
-        logger.error(`SecurityMaster bulk lookup failed: ${error.message}`);
+        logger.error(`SecurityMaster bulk lookup failed: ${describeError(error)}`);
         res.status(500).json({ error: 'Failed to fetch SecurityMaster records' });
     }
 });
@@ -87,10 +88,10 @@ router.post('/refresh', apiKeyAuth, async (req, res) => {
     try {
         const { exchange } = req.body;
         const job = await enqueueSecurityMasterJob('refresh-single-symbol', { symbol: symbol.trim(), exchange: exchange || null });
-        logger.info(`SecurityMaster refresh enqueued for ${symbol}`, { jobId: job.id });
+        logger.info(`SecurityMaster refresh enqueued for ${safeSymbol(symbol)}`, { jobId: job.id });
         res.status(202).json({ message: 'Refresh job enqueued', jobId: job.id });
     } catch (error) {
-        logger.error(`SecurityMaster refresh failed for "${symbol}": ${error.message}`);
+        logger.error(`SecurityMaster refresh failed for "${safeSymbol(symbol)}": ${describeError(error)}`);
         res.status(500).json({ error: 'Failed to enqueue refresh job' });
     }
 });
@@ -111,7 +112,7 @@ router.post('/refresh-all', apiKeyAuth, async (req, res) => {
         logger.info('SecurityMaster refresh-all enqueued', { jobId: job.id });
         res.status(202).json({ message: 'Full refresh job enqueued', jobId: job.id });
     } catch (error) {
-        logger.error(`SecurityMaster refresh-all failed: ${error.message}`);
+        logger.error(`SecurityMaster refresh-all failed: ${describeError(error)}`);
         res.status(500).json({ error: 'Failed to enqueue refresh-all job' });
     }
 });
@@ -133,7 +134,7 @@ router.post('/refresh-table', apiKeyAuth, async (req, res) => {
         logger.info('SecurityMaster refresh-table enqueued', { jobId: job.id });
         res.status(202).json({ message: 'Table refresh job enqueued', jobId: job.id });
     } catch (error) {
-        logger.error(`SecurityMaster refresh-table failed: ${error.message}`);
+        logger.error(`SecurityMaster refresh-table failed: ${describeError(error)}`);
         res.status(500).json({ error: 'Failed to enqueue table refresh job' });
     }
 });

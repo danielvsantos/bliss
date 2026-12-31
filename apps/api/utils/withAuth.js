@@ -14,6 +14,7 @@ import {
   normalizeApiPath,
   redactIntegrationTokens,
 } from './integrationPolicy.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const TOKEN_ERROR_MESSAGES = {
   TOKEN_INVALID: 'Invalid API token',
@@ -53,7 +54,7 @@ async function authenticateIntegration(token, req, res, handler, { optional, req
   try {
     result = await verifyApiKey(token);
   } catch (err) {
-    console.error('withAuth: API key lookup failed', { message: redactIntegrationTokens(err?.message) });
+    console.error('withAuth: API key lookup failed', { message: describeError(err) });
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Authentication error' });
   }
 
@@ -281,7 +282,7 @@ export function withAuth(handler, { optional = false, requireRole } = {}) {
       };
       return handler(req, res);
     } catch (err) {
-      console.error('withAuth: DB lookup failed', err);
+      console.error('withAuth: DB lookup failed', describeError(err));
       return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Authentication error' });
     }
   };

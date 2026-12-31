@@ -1,4 +1,5 @@
 const express = require('express');
+const { describeError } = require('@bliss/shared/log-safety');
 const router = express.Router();
 const apiKeyAuth = require('../middleware/apiKeyAuth');
 const { enqueueInsightJob } = require('../queues/insightQueue');
@@ -61,7 +62,7 @@ router.post('/generate', apiKeyAuth, async (req, res) => {
       tier,
     });
   } catch (error) {
-    logger.error('Error enqueuing insight job:', { error: error.message });
+    logger.error('Error enqueuing insight job:', { error: describeError(error) });
     return res.status(500).json({ error: 'Failed to enqueue insight job' });
   }
 });
@@ -77,7 +78,7 @@ router.post('/cleanup', apiKeyAuth, async (req, res) => {
     const deletedCount = await cleanupExpiredInsights();
     return res.status(200).json({ deletedCount });
   } catch (error) {
-    logger.error('Error cleaning up insights:', { error: error.message });
+    logger.error('Error cleaning up insights:', { error: describeError(error) });
     return res.status(500).json({ error: 'Failed to cleanup insights' });
   }
 });

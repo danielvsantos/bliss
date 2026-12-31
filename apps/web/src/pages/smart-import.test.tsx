@@ -179,6 +179,52 @@ describe('SmartImportPage', () => {
   // scope for a small UX fix. The fix itself (smart-import.tsx) mirrors
   // the existing COMMITTED branch one-for-one; regression risk is low.
 
+  // #184: the rows of a finished import are deleted by the commit, so the
+  // completion screen must live from the commit result alone.
+  it('shows the commit counts of a finished import that has no rows left', async () => {
+    vi.mocked(UseImports.useAdapters).mockReturnValue(
+      mockQueryResult([{ id: 100, name: 'Bliss Native', matchSignature: { isNative: true } }]),
+    );
+    detectAdapterMock.mockImplementation((_file, opts) => {
+      opts.onSuccess({ headers: [], sampleData: [], adapter: { id: 100 } });
+    });
+    uploadMock.mockImplementation((_vars, opts) => {
+      opts.onSuccess({ stagedImportId: 'imp-1' });
+    });
+    const page = { page: 1, limit: 50, total: 0, totalPages: 0 };
+    vi.mocked(UseImports.useStagedImport).mockReturnValue(
+      mockQueryResult({ import: { status: 'READY', totalRows: 15, seedReady: false }, rows: [], categorySummary: [], pagination: page }),
+    );
+    const view = renderPage();
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [new File(['csvdata'], 'test.csv', { type: 'text/csv' })] });
+    fireEvent.change(input);
+    fireEvent.click(await screen.findByRole('button', { name: 'smartImport.uploadAndProcess' }));
+    await screen.findByText('smartImport.review.file', { exact: false });
+
+    vi.mocked(UseImports.useStagedImport).mockReturnValue(
+      mockQueryResult({
+        import: {
+          status: 'COMMITTED', totalRows: 15, statusSummary: {}, earliestTransactionDate: null,
+          errorDetails: { commitResult: { transactionCount: 12, updateCount: 3, remaining: 0 } },
+        },
+        rows: [], categorySummary: [], pagination: page,
+      }),
+    );
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <SmartImportPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText('smartImport.importComplete')).toBeInTheDocument();
+    expect(screen.getByText('12')).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.queryByText('smartImport.done.remaining')).not.toBeInTheDocument();
+  });
+
   it('opens the adapter create dialog and shows the category column field', async () => {
     renderPage();
 

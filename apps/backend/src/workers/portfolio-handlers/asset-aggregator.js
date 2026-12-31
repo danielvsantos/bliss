@@ -31,7 +31,7 @@ const generateAssetKey = (transaction, decryptFn) => {
             // group by category + description so each distinct fund gets its own PortfolioItem
             if (category.type === 'Investments' && description) {
                 const decryptedDescription = decryptFn(description);
-                logger.info(`[AssetAggregator] TICKER fallback for "${categoryName}" — using description key: ${decryptedDescription}`);
+                logger.info(`[AssetAggregator] TICKER fallback for transaction ${transaction.id} — using a description key (category ${category.id})`);
                 return `${categoryName}:${decryptedDescription}`;
             }
             return null;

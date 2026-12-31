@@ -5,6 +5,7 @@ const { getOrCreateCurrencyRate } = require('../../services/currencyService');
 const { pruneItemsPreservingTerms } = require('./income-terms-preserver');
 
 const prisma = require('../../../prisma/prisma.js');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 /**
  * Cash Holdings Processor v1
@@ -137,8 +138,7 @@ async function processCashHoldings(tenantId, scope = {}) {
         
     } catch (error) {
         logger.error(`[CashWorker] Failed to process cash holdings for tenant ${tenantId}`, { 
-            error: error.message,
-            stack: error.stack,
+            error: describeError(error),
             scope 
         });
         throw error;
@@ -308,7 +308,7 @@ async function getOrCreateCashPortfolioItem(tenantId, currency, accountId) {
     }
 
     const symbol = `Cash ${currency}`;
-    logger.info(`[CashWorker] Creating missing cash portfolio item: ${symbol} / account ${accountId} for tenant ${tenantId}`);
+    logger.info(`[CashWorker] Creating missing cash portfolio item: ${safeSymbol(symbol)} / account ${accountId} for tenant ${tenantId}`);
     return await prisma.portfolioItem.upsert({
         where: { tenantId_symbol_accountId: { tenantId, symbol, accountId } },
         update: {},
@@ -466,7 +466,7 @@ async function pruneEmptyCashItems(tenantId, activePairs, currency = null, accou
 
     logger.info(`[CashWorker] Pruning ${empty.length} cash items with no transactions left.`, {
         tenantId,
-        items: empty.map((i) => `${i.symbol} / account ${i.accountId}`),
+        items: empty.map((i) => `${safeSymbol(i.symbol)} / account ${i.accountId}`),
     });
     await pruneItemsPreservingTerms(prisma, empty, []);
     return empty.length;
@@ -501,7 +501,7 @@ async function updatePortfolioItemBalance(portfolioItemId, balance) {
                 balanceInUSD = new Decimal(0);
             }
         } catch (error) {
-            logger.error(`[CashWorker] Error fetching currency rate for ${portfolioItem.currency}:`, error.message);
+            logger.error(`[CashWorker] Error fetching currency rate for ${portfolioItem.currency}:`, describeError(error));
             balanceInUSD = new Decimal(0);
         }
     }

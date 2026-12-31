@@ -1,6 +1,7 @@
 const Sentry = require('@sentry/node');
 const prisma = require('../../prisma/prisma.js');
 const logger = require('../utils/logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -422,7 +423,7 @@ async function checkTierCompleteness(tenantId, tier, params = {}) {
         throw new Error(`Unknown tier: ${tier}`);
     }
   } catch (error) {
-    logger.error('Completeness check failed:', { tenantId, tier, error: error.message });
+    logger.error('Completeness check failed:', { tenantId, tier, error: describeError(error) });
     Sentry.captureException(error, { extra: { tenantId, tier } });
     return { canRun: false, error: error.message };
   }

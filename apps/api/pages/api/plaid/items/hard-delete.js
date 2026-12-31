@@ -27,6 +27,7 @@ import { plaidClient } from '../../../../services/plaid.service';
 import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../../prisma/prisma';
 import { isAdminAuthorized as isAdminAuthorizedShared } from '../../../../utils/adminAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 // ── Admin key validation ───────────────────────────────────────────────────────
 
@@ -100,7 +101,7 @@ export default async function handler(req, res) {
       } else {
         // Unexpected Plaid error — abort before touching local data.
         Sentry.captureException(plaidErr);
-        console.error(`[hard-delete] Unexpected Plaid error for item ${plaidItem.id}:`, plaidErr.message);
+        console.error(`[hard-delete] Unexpected Plaid error for item ${plaidItem.id}:`, describeError(plaidErr));
         return res.status(StatusCodes.BAD_GATEWAY).json({
           error: 'Plaid API error during itemRemove',
           ...(process.env.NODE_ENV === 'development' && { details: plaidErr.message, errorCode }),
@@ -163,7 +164,7 @@ export default async function handler(req, res) {
     });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('[hard-delete] Unexpected error:', error.message, error);
+    console.error('[hard-delete] Unexpected error:', describeError(error), describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Hard delete failed',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

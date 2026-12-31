@@ -4,6 +4,7 @@ const twelveDataBudget = require('../utils/twelveDataBudget');
 const { getTwelveDataContext } = require('../utils/twelveDataContext');
 const { creditCost, DEFAULT_PRIORITY } = require('../config/twelveDataCredits');
 const { Decimal } = require('@prisma/client/runtime/library');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 const TWELVE_DATA_API_KEY = process.env.TWELVE_DATA_API_KEY;
 const BASE_URL = 'https://api.twelvedata.com';
@@ -100,13 +101,13 @@ async function tdGet(endpoint, params) {
         if (ctx?.usage) ctx.usage.rateLimited += 1;
         if (attempt >= MAX_RATE_LIMIT_RETRIES) {
             logger.warn('[TwelveData] Still rate limited after retries, giving up on this request', {
-                endpoint, symbol: params?.symbol, attempts: attempt + 1,
+                endpoint, symbol: safeSymbol(params?.symbol), attempts: attempt + 1,
             });
             if (error) throw error;
             return response;
         }
         logger.warn('[TwelveData] Rate limited (429), pausing the shared budget and retrying', {
-            endpoint, symbol: params?.symbol, pauseMs, attempt: attempt + 1,
+            endpoint, symbol: safeSymbol(params?.symbol), pauseMs, attempt: attempt + 1,
         });
     }
 }
@@ -136,7 +137,7 @@ async function getHistoricalPrice(symbol, date, { micCode, expectedCurrency } = 
 
     const endpoint = 'time_series';
 
-    logger.info(`[TwelveData] Fetching historical price for ${symbol}`, { startDate: startStr, endDate, micCode: micCode || 'none' });
+    logger.info(`[TwelveData] Fetching historical price for ${safeSymbol(symbol)}`, { startDate: startStr, endDate, micCode: micCode || 'none' });
 
     try {
         const response = await tdGet(endpoint, { symbol, interval: '1day', start_date: startStr, end_date: endDate, apikey: TWELVE_DATA_API_KEY, ...(micCode && { mic_code: micCode }) });
@@ -149,48 +150,48 @@ async function getHistoricalPrice(symbol, date, { micCode, expectedCurrency } = 
             // a different instrument (NVD on Xetra is Nvidia, on Nasdaq a 2x short
             // ETF, #134), so its price is only used when its currency matches.
             if (micCode) {
-                logger.info(`[TwelveData] Retrying ${symbol} without mic_code (was: ${micCode})`);
+                logger.info(`[TwelveData] Retrying ${safeSymbol(symbol)} without mic_code (was: ${micCode})`);
                 const retryResponse = await tdGet(endpoint, { symbol, interval: '1day', start_date: startStr, end_date: endDate, apikey: TWELVE_DATA_API_KEY });
 
                 if (retryResponse.data.status === 'error') {
-                    logger.warn(`[TwelveData] API error for ${symbol} (retry without mic_code): ${retryResponse.data.message}`);
+                    logger.warn(`[TwelveData] API error for ${safeSymbol(symbol)} (retry without mic_code): ${retryResponse.data.code}`);
                     return null;
                 }
 
                 const retryValues = retryResponse.data.values;
                 if (!retryValues || retryValues.length === 0) {
-                    logger.warn(`[TwelveData] No time series data for ${symbol} around ${endDate} (retry without mic_code).`);
+                    logger.warn(`[TwelveData] No time series data for ${safeSymbol(symbol)} around ${endDate} (retry without mic_code).`);
                     return null;
                 }
 
                 const retryCurrency = retryResponse.data.meta?.currency;
                 if (!expectedCurrency || !retryCurrency
                     || retryCurrency.toUpperCase() !== expectedCurrency.toUpperCase()) {
-                    logger.warn(`[TwelveData] Rejecting ${symbol} price resolved without mic_code: listing currency ${retryCurrency || 'unknown'} does not match expected ${expectedCurrency || 'unknown'} (mic_code ${micCode}).`);
+                    logger.warn(`[TwelveData] Rejecting ${safeSymbol(symbol)} price resolved without mic_code: listing currency ${retryCurrency || 'unknown'} does not match expected ${expectedCurrency || 'unknown'} (mic_code ${micCode}).`);
                     return null;
                 }
 
                 const retryPrice = parseFloat(retryValues[0].close);
-                logger.info(`[TwelveData] Price for ${symbol} on ${retryValues[0].datetime}: ${retryPrice} (resolved without mic_code)`);
+                logger.info(`[TwelveData] Price for ${safeSymbol(symbol)} on ${retryValues[0].datetime}: ${retryPrice} (resolved without mic_code)`);
                 return { price: new Decimal(retryPrice), source: 'API:TwelveData' };
             }
 
-            logger.warn(`[TwelveData] API error for ${symbol}: ${response.data.message}`);
+            logger.warn(`[TwelveData] API error for ${safeSymbol(symbol)}: ${response.data.code}`);
             return null;
         }
 
         const values = response.data.values;
         if (!values || values.length === 0) {
-            logger.warn(`[TwelveData] No time series data for ${symbol} around ${endDate}.`);
+            logger.warn(`[TwelveData] No time series data for ${safeSymbol(symbol)} around ${endDate}.`);
             return null;
         }
 
         // values are sorted desc by date — first entry is the most recent
         const closePrice = parseFloat(values[0].close);
-        logger.info(`[TwelveData] Price for ${symbol} on ${values[0].datetime}: ${closePrice}`);
+        logger.info(`[TwelveData] Price for ${safeSymbol(symbol)} on ${values[0].datetime}: ${closePrice}`);
         return { price: new Decimal(closePrice), source: 'API:TwelveData' };
     } catch (error) {
-        logger.error(`[TwelveData] Error fetching historical price for ${symbol}`, { error: error.message });
+        logger.error(`[TwelveData] Error fetching historical price for ${safeSymbol(symbol)}`, { error: describeError(error) });
         return null;
     }
 }
@@ -211,23 +212,23 @@ async function getLatestPrice(symbol, { micCode, extended } = {}) {
 
     const endpoint = 'quote';
 
-    logger.info(`[TwelveData] Fetching latest price for ${symbol}`);
+    logger.info(`[TwelveData] Fetching latest price for ${safeSymbol(symbol)}`);
 
     try {
         const response = await tdGet(endpoint, { symbol, apikey: TWELVE_DATA_API_KEY, ...(micCode && { mic_code: micCode }) });
 
         if (response.data.status === 'error') {
-            logger.warn(`[TwelveData] API error for ${symbol}: ${response.data.message}`);
+            logger.warn(`[TwelveData] API error for ${safeSymbol(symbol)}: ${response.data.code}`);
             return null;
         }
 
         const price = parseFloat(response.data.close);
         if (isNaN(price)) {
-            logger.warn(`[TwelveData] Invalid price in quote for ${symbol}.`, { data: response.data });
+            logger.warn(`[TwelveData] Invalid price in quote for ${safeSymbol(symbol)}.`);
             return null;
         }
 
-        logger.info(`[TwelveData] Latest price for ${symbol}: ${price}`);
+        logger.info(`[TwelveData] Latest price for ${safeSymbol(symbol)}: ${price}`);
 
         if (extended) {
             const w52 = response.data.fifty_two_week || {};
@@ -242,7 +243,7 @@ async function getLatestPrice(symbol, { micCode, extended } = {}) {
 
         return price;
     } catch (error) {
-        logger.error(`[TwelveData] Error fetching latest price for ${symbol}`, { error: error.message });
+        logger.error(`[TwelveData] Error fetching latest price for ${safeSymbol(symbol)}`, { error: describeError(error) });
         return null;
     }
 }
@@ -260,13 +261,13 @@ async function searchSymbol(query) {
 
     const endpoint = 'symbol_search';
 
-    logger.info(`[TwelveData] Searching symbols for: ${query}`);
+    logger.info(`[TwelveData] Searching symbols`, { queryLength: query.length });
 
     try {
         const response = await tdGet(endpoint, { symbol: query, outputsize: 10, apikey: TWELVE_DATA_API_KEY });
 
         if (response.data.status === 'error') {
-            logger.warn(`[TwelveData] Search error: ${response.data.message}`);
+            logger.warn(`[TwelveData] Search error: ${response.data.code}`);
             return [];
         }
 
@@ -280,10 +281,10 @@ async function searchSymbol(query) {
             mic_code: item.mic_code,
         }));
 
-        logger.info(`[TwelveData] Found ${results.length} results for "${query}"`);
+        logger.info(`[TwelveData] Found ${results.length} symbol search results`);
         return results;
     } catch (error) {
-        logger.error(`[TwelveData] Error searching symbols for "${query}"`, { error: error.message });
+        logger.error(`[TwelveData] Error searching symbols`, { error: describeError(error) });
         return [];
     }
 }
@@ -303,13 +304,13 @@ async function getSymbolProfile(symbol, { micCode } = {}) {
 
     const endpoint = 'profile';
 
-    logger.info(`[TwelveData] Fetching profile for ${symbol}`);
+    logger.info(`[TwelveData] Fetching profile for ${safeSymbol(symbol)}`);
 
     try {
         const response = await tdGet(endpoint, { symbol, apikey: TWELVE_DATA_API_KEY, ...(micCode && { mic_code: micCode }) });
 
         if (response.data.status === 'error') {
-            logger.warn(`[TwelveData] Profile error for ${symbol}: ${response.data.message}`);
+            logger.warn(`[TwelveData] Profile error for ${safeSymbol(symbol)}: ${response.data.code}`);
             return null;
         }
 
@@ -330,7 +331,7 @@ async function getSymbolProfile(symbol, { micCode } = {}) {
             website: response.data.website || null,
         };
     } catch (error) {
-        logger.error(`[TwelveData] Error fetching profile for ${symbol}`, { error: error.message });
+        logger.error(`[TwelveData] Error fetching profile for ${safeSymbol(symbol)}`, { error: describeError(error) });
         return null;
     }
 }
@@ -351,7 +352,7 @@ async function getEarnings(symbol, { micCode } = {}) {
 
     const endpoint = 'earnings';
 
-    logger.info(`[TwelveData] Fetching earnings for ${symbol}`);
+    logger.info(`[TwelveData] Fetching earnings for ${safeSymbol(symbol)}`);
 
     try {
         // Request 2 years of historical earnings to ensure we get past quarters
@@ -369,7 +370,7 @@ async function getEarnings(symbol, { micCode } = {}) {
         });
 
         if (response.data.status === 'error') {
-            logger.warn(`[TwelveData] Earnings error for ${symbol}: ${response.data.message}`);
+            logger.warn(`[TwelveData] Earnings error for ${safeSymbol(symbol)}: ${response.data.code}`);
             return null;
         }
 
@@ -407,10 +408,10 @@ async function getEarnings(symbol, { micCode } = {}) {
             .sort((a, b) => new Date(b.date) - new Date(a.date));
 
         const withActual = earnings.filter(e => e.epsActual != null).length;
-        logger.info(`[TwelveData] Earnings for ${symbol}: ${earnings.length} valid records (${withActual} with actual EPS)`);
+        logger.info(`[TwelveData] Earnings for ${safeSymbol(symbol)}: ${earnings.length} valid records (${withActual} with actual EPS)`);
         return { meta, earnings };
     } catch (error) {
-        logger.error(`[TwelveData] Error fetching earnings for ${symbol}`, { error: error.message });
+        logger.error(`[TwelveData] Error fetching earnings for ${safeSymbol(symbol)}`, { error: describeError(error) });
         return null;
     }
 }
@@ -436,13 +437,13 @@ async function getDividends(symbol, { micCode } = {}) {
 
     const endpoint = 'dividends';
 
-    logger.info(`[TwelveData] Fetching dividends for ${symbol}`);
+    logger.info(`[TwelveData] Fetching dividends for ${safeSymbol(symbol)}`);
 
     try {
         const response = await tdGet(endpoint, { symbol, range: 'full', apikey: TWELVE_DATA_API_KEY, ...(micCode && { mic_code: micCode }) });
 
         if (response.data.status === 'error') {
-            logger.warn(`[TwelveData] Dividends error for ${symbol}: ${response.data.message}`);
+            logger.warn(`[TwelveData] Dividends error for ${safeSymbol(symbol)}: ${response.data.code}`);
             return null;
         }
 
@@ -452,10 +453,10 @@ async function getDividends(symbol, { micCode } = {}) {
             amount: safeParseFloat(d.amount),
         }));
 
-        logger.info(`[TwelveData] Dividends for ${symbol}: ${dividends.length} records`);
+        logger.info(`[TwelveData] Dividends for ${safeSymbol(symbol)}: ${dividends.length} records`);
         return { meta, dividends };
     } catch (error) {
-        logger.error(`[TwelveData] Error fetching dividends for ${symbol}`, { error: error.message });
+        logger.error(`[TwelveData] Error fetching dividends for ${safeSymbol(symbol)}`, { error: describeError(error) });
         return null;
     }
 }
@@ -489,14 +490,14 @@ async function getEtfComposition(symbol, { micCode } = {}) {
 
     const endpoint = 'etfs/world/composition';
 
-    logger.info(`[TwelveData] Fetching ETF composition for ${symbol}`);
+    logger.info(`[TwelveData] Fetching ETF composition for ${safeSymbol(symbol)}`);
 
     try {
         const response = await tdGet(endpoint, { symbol, apikey: TWELVE_DATA_API_KEY, ...(micCode && { mic_code: micCode }) });
 
         if (response.data.status === 'error') {
             const code = Number(response.data.code) || null;
-            logger.warn(`[TwelveData] ETF composition error for ${symbol}: ${response.data.message}`, { code });
+            logger.warn(`[TwelveData] ETF composition error for ${safeSymbol(symbol)}: ${response.data.code}`, { code });
             return COMPOSITION_REFUSED_CODES.has(code)
                 ? { unavailable: true, status: code, message: response.data.message || null }
                 : null;
@@ -504,7 +505,7 @@ async function getEtfComposition(symbol, { micCode } = {}) {
 
         const composition = response.data.etf?.composition || response.data.composition || null;
         if (!composition) {
-            logger.warn(`[TwelveData] ETF composition for ${symbol}: empty response`);
+            logger.warn(`[TwelveData] ETF composition for ${safeSymbol(symbol)}: empty response`);
             return null;
         }
 
@@ -522,7 +523,7 @@ async function getEtfComposition(symbol, { micCode } = {}) {
 
         // Twelve Data's minute counter after this call (not the cost of the call, #150).
         const creditsUsed = safeParseFloat(response.headers?.['api-credits-used']);
-        logger.info(`[TwelveData] ETF composition for ${symbol}: ${sectors.length} sectors, ${countries.length} countries`, {
+        logger.info(`[TwelveData] ETF composition for ${safeSymbol(symbol)}: ${sectors.length} sectors, ${countries.length} countries`, {
             creditsUsed,
             creditsLeft: safeParseFloat(response.headers?.['api-credits-left']),
         });
@@ -533,10 +534,10 @@ async function getEtfComposition(symbol, { micCode } = {}) {
         const status = error.response?.status || null;
         const message = error.response?.data?.message || null;
         if (COMPOSITION_REFUSED_CODES.has(status)) {
-            logger.warn(`[TwelveData] ETF composition refused for ${symbol} (HTTP ${status}): ${message || error.message}`);
+            logger.warn(`[TwelveData] ETF composition refused for ${safeSymbol(symbol)} (HTTP ${status}): ${describeError(error)}`);
             return { unavailable: true, status, message };
         }
-        logger.error(`[TwelveData] Error fetching ETF composition for ${symbol}`, { error: error.message, status, message });
+        logger.error(`[TwelveData] Error fetching ETF composition for ${safeSymbol(symbol)}`, { error: describeError(error), status });
         return null;
     }
 }
@@ -557,21 +558,21 @@ async function resolveFxSymbol(symbol, dateStr, isToday) {
     try {
         const params = { symbol, apikey: TWELVE_DATA_API_KEY };
         if (!isToday) params.date = dateStr;
-        logger.info(`[TwelveData] Fetching FX rate for ${symbol}`, { date: isToday ? 'latest' : dateStr });
+        logger.info(`[TwelveData] Fetching FX rate for ${safeSymbol(symbol)}`, { date: isToday ? 'latest' : dateStr });
 
         const response = await tdGet('exchange_rate', params);
 
         if (response.data && response.data.status === 'error') {
-            logger.warn(`[TwelveData] exchange_rate error for ${symbol}: ${response.data.message}`);
+            logger.warn(`[TwelveData] exchange_rate error for ${safeSymbol(symbol)}: ${response.data.code}`);
         } else if (response.data) {
             const rate = safeParseFloat(response.data.rate);
             if (rate != null && rate > 0) {
-                logger.info(`[TwelveData] FX rate for ${symbol}: ${rate}`);
+                logger.info(`[TwelveData] FX rate for ${safeSymbol(symbol)}: ${rate}`);
                 return rate;
             }
         }
     } catch (error) {
-        logger.warn(`[TwelveData] exchange_rate request failed for ${symbol}: ${error.message}`);
+        logger.warn(`[TwelveData] exchange_rate request failed for ${safeSymbol(symbol)}: ${describeError(error)}`);
     }
 
     // 2. /time_series — weekend / holiday backtrack (up to 3 prior days).
@@ -580,12 +581,12 @@ async function resolveFxSymbol(symbol, dateStr, isToday) {
     const startStr = startDateObj.toISOString().split('T')[0];
 
     try {
-        logger.info(`[TwelveData] Falling back to time_series for ${symbol}`, { startDate: startStr, endDate: dateStr });
+        logger.info(`[TwelveData] Falling back to time_series for ${safeSymbol(symbol)}`, { startDate: startStr, endDate: dateStr });
 
         const response = await tdGet('time_series', { symbol, interval: '1day', start_date: startStr, end_date: dateStr, apikey: TWELVE_DATA_API_KEY });
 
         if (response.data && response.data.status === 'error') {
-            logger.warn(`[TwelveData] time_series error for ${symbol}: ${response.data.message}`);
+            logger.warn(`[TwelveData] time_series error for ${safeSymbol(symbol)}: ${response.data.code}`);
             return null;
         }
 
@@ -593,14 +594,14 @@ async function resolveFxSymbol(symbol, dateStr, isToday) {
         if (values && values.length > 0) {
             const close = safeParseFloat(values[0].close);
             if (close != null && close > 0) {
-                logger.info(`[TwelveData] FX rate for ${symbol} on ${values[0].datetime}: ${close}`);
+                logger.info(`[TwelveData] FX rate for ${safeSymbol(symbol)} on ${values[0].datetime}: ${close}`);
                 return close;
             }
         }
-        logger.warn(`[TwelveData] No time_series data for ${symbol} around ${dateStr}.`);
+        logger.warn(`[TwelveData] No time_series data for ${safeSymbol(symbol)} around ${dateStr}.`);
         return null;
     } catch (error) {
-        logger.warn(`[TwelveData] time_series request failed for ${symbol}: ${error.message}`);
+        logger.warn(`[TwelveData] time_series request failed for ${safeSymbol(symbol)}: ${describeError(error)}`);
         return null;
     }
 }

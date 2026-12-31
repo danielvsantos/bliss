@@ -35,8 +35,9 @@ process.env.UV_THREADPOOL_SIZE = process.env.UV_THREADPOOL_SIZE || '16';
 
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
-import { encryptedFields } from '@bliss/shared/encryption';
+import { encryptedFields, REVIEW_SALT } from '@bliss/shared/encryption';
 import { ROTATION_COVERAGE, assertCoverageComplete } from './lib/encryptionRotationCoverage.mjs';
+import { countReviewValues, totalOf } from './lib/reviewData.mjs';
 import { mapWithConcurrency } from './lib/concurrency.mjs';
 
 const BATCH_SIZE = 100;
@@ -59,6 +60,17 @@ const MIN_ENC_LENGTH   = SALT_LENGTH + IV_LENGTH + AUTH_TAG_LENGTH + 1;
 // captured once at module load) so that both real usage and test spies
 // (vi.spyOn(crypto, 'pbkdf2')) go through the same call path.
 function deriveKey(salt, secret) {
+  // Review text shares one salt (#184): derive its key once per secret.
+  if (salt.equals(REVIEW_SALT)) {
+    if (!reviewKeys.has(secret)) reviewKeys.set(secret, runPbkdf2(salt, secret));
+    return reviewKeys.get(secret);
+  }
+  return runPbkdf2(salt, secret);
+}
+
+const reviewKeys = new Map();
+
+function runPbkdf2(salt, secret) {
   return new Promise((resolve, reject) => {
     crypto.pbkdf2(secret, salt, 100000, 32, 'sha256', (err, key) => {
       if (err) reject(err);
@@ -84,7 +96,7 @@ async function tryDecrypt(encryptedText, secret) {
 }
 
 /** Encrypt a value with the given secret. */
-async function encryptWith(text, isSearchable, secret) {
+async function encryptWith(text, isSearchable, secret, sharedSalt = false) {
   if (!text) return text;
 
   let salt, iv;
@@ -93,7 +105,7 @@ async function encryptWith(text, isSearchable, secret) {
     salt = crypto.createHash('sha256').update(textBuffer).digest().subarray(0, SALT_LENGTH);
     iv   = crypto.createHash('sha256').update(salt).digest().subarray(0, IV_LENGTH);
   } else {
-    salt = crypto.randomBytes(SALT_LENGTH);
+    salt = sharedSalt ? REVIEW_SALT : crypto.randomBytes(SALT_LENGTH);
     iv   = crypto.randomBytes(IV_LENGTH);
   }
 
@@ -132,8 +144,8 @@ export function createKeyHelpers(newSecret, oldSecret) {
     }
   }
 
-  async function encrypt(text, isSearchable = false) {
-    return encryptWith(text, isSearchable, newSecret);
+  async function encrypt(text, isSearchable = false, sharedSalt = false) {
+    return encryptWith(text, isSearchable, newSecret, sharedSalt);
   }
 
   /**
@@ -165,7 +177,7 @@ export function createKeyHelpers(newSecret, oldSecret) {
  * @param {string}   opts.label       - Human-readable model name for logging
  * @param {Function} opts.fetchBatch  - (cursor) => Promise<record[]>
  * @param {string}   opts.idField     - Primary key field name
- * @param {Array}    opts.fields      - [{ name, searchable }]
+ * @param {Array}    opts.fields      - [{ name, searchable, sharedSalt }]
  * @param {Function} opts.updateRecord - (id, updates) => Promise<void>
  * @param {object}   opts.keyHelpers  - { decrypt, isOnNewKey, encrypt, resolve } from createKeyHelpers()
  * @param {boolean}  [opts.dryRun]
@@ -202,7 +214,7 @@ export async function migrateModel({ label, fetchBatch, idField, fields, updateR
             skipped++;
             continue;
           }
-          updates[field.name] = await encrypt(plaintext, field.searchable);
+          updates[field.name] = await encrypt(plaintext, field.searchable, field.sharedSalt);
           needsUpdate = true;
         } catch (err) {
           console.error(`  FAILED ${label}#${record[idField]}.${field.name}: ${err.message}`);
@@ -264,6 +276,15 @@ function buildJobFromCoverageEntry(entry, prisma, keyHelpers, dryRun) {
  */
 export async function run({ prisma, newSecret, oldSecret, dryRun = false }) {
   assertCoverageComplete(encryptedFields);
+
+  // A readable value would be reported as undecryptable, row after row.
+  const readable = totalOf(await countReviewValues(prisma), 'readable');
+  if (readable > 0) {
+    throw new Error(
+      `${readable} review value(s) are still stored readable. Encrypt them first, then rotate: ` +
+        'node apps/api/scripts/encrypt-review-data.mjs'
+    );
+  }
 
   const keyHelpers = createKeyHelpers(newSecret, oldSecret);
   const newFp = keyFingerprint(newSecret);

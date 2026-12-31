@@ -43,6 +43,7 @@
  */
 
 const logger = require('./logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 function createHeartbeat(job, token, opts = {}) {
   const {
@@ -71,7 +72,7 @@ function createHeartbeat(job, token, opts = {}) {
     } catch (err) {
       logger.warn(`[${name}] Failed to extend job lock — aborting`, {
         jobId: job.id,
-        error: err.message,
+        error: describeError(err),
       });
       throw err;
     }

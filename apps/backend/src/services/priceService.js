@@ -2,6 +2,7 @@ const logger = require('../utils/logger');
 const { getLatestStockPrice, STOCK_PROVIDER } = require('./stockService');
 const { getLatestCryptoPrice } = require('./cryptoService');
 const prisma = require('../../prisma/prisma.js');
+const { safeSymbol } = require('@bliss/shared/log-safety');
 
 // ── In-process live price cache ───────────────────────────────────────────────
 // Protects TwelveData credits when multiple concurrent requests (e.g. two
@@ -81,11 +82,11 @@ async function getLatestPrice(symbol, assetType, currency, { exchange } = {}) {
   // Fast path: serve from cache if fresh.
   const cached = _getCached(cacheKey);
   if (cached) {
-      logger.info(`[PriceService] Cache hit for ${symbol} (${assetType}) — price: ${cached.price}`);
+      logger.info(`[PriceService] Cache hit for ${safeSymbol(symbol)} (${assetType}) — price: ${cached.price}`);
       return { price: cached.price, source: cached.source };
   }
 
-  logger.info(`[PriceService] Fetching latest price for ${symbol} (${assetType})${exchange ? ` on ${exchange}` : ''}`);
+  logger.info(`[PriceService] Fetching latest price for ${safeSymbol(symbol)} (${assetType})${exchange ? ` on ${exchange}` : ''}`);
 
   let priceData;
   const isLiveAssetType = assetType === 'API_STOCK' || assetType === 'API_FUND' || assetType === 'API_CRYPTO';
@@ -94,7 +95,7 @@ async function getLatestPrice(symbol, assetType, currency, { exchange } = {}) {
   // 1. Attempt to fetch from the live API first based on the processing hint,
   //    unless the provider recently had nothing for this symbol.
   if (skipLive) {
-    logger.info(`[PriceService] Recent live-price miss for ${symbol} — skipping provider.`);
+    logger.info(`[PriceService] Recent live-price miss for ${safeSymbol(symbol)} — skipping provider.`);
   } else if (assetType === 'API_STOCK' || assetType === 'API_FUND') {
     const price = await getLatestStockPrice(symbol, { exchange });
     if (price) {
@@ -109,7 +110,7 @@ async function getLatestPrice(symbol, assetType, currency, { exchange } = {}) {
 
   // If we got a price from an API, cache and return it.
   if (priceData) {
-    logger.info(`[PriceService] Live price found for ${symbol}: ${priceData.price} from ${priceData.source}`);
+    logger.info(`[PriceService] Live price found for ${safeSymbol(symbol)}: ${priceData.price} from ${priceData.source}`);
     _setCache(cacheKey, priceData);
     return priceData;
   }
@@ -117,7 +118,7 @@ async function getLatestPrice(symbol, assetType, currency, { exchange } = {}) {
   if (isLiveAssetType && !skipLive) _recordLiveMiss(cacheKey);
 
   // 2. If API fails or for non-API assets, fall back to the last known price in our DB.
-  logger.warn(`[PriceService] No live API price for ${symbol}. Falling back to DB.`);
+  logger.warn(`[PriceService] No live API price for ${safeSymbol(symbol)}. Falling back to DB.`);
 
   const lastDbPrice = await prisma.assetPrice.findFirst({
     where: {
@@ -131,11 +132,11 @@ async function getLatestPrice(symbol, assetType, currency, { exchange } = {}) {
   });
 
   if (lastDbPrice) {
-    logger.info(`[PriceService] Found last known DB price for ${symbol}: ${lastDbPrice.price}`);
+    logger.info(`[PriceService] Found last known DB price for ${safeSymbol(symbol)}: ${lastDbPrice.price}`);
     return { price: lastDbPrice.price.toNumber(), source: 'DB:AssetPrice' };
   }
   
-  logger.error(`[PriceService] Could not find any price for ${symbol} from any source.`);
+  logger.error(`[PriceService] Could not find any price for ${safeSymbol(symbol)} from any source.`);
   return null;
 }
 

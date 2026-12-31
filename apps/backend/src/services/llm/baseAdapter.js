@@ -13,6 +13,7 @@
  */
 
 const logger = require('../../utils/logger');
+const { SafeError, describeError } = require('@bliss/shared/log-safety');
 
 // ─── Rate-limit / retry config ────────────────────────────────────────────────
 const MAX_RETRIES = 5;                   // Survive quota windows
@@ -76,7 +77,7 @@ function withTimeout(promise, ms, label) {
   return Promise.race([
     promise,
     new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      timer = setTimeout(() => reject(new SafeError(`${label} timed out after ${ms}ms`)), ms);
     }),
   ]).finally(() => clearTimeout(timer));
 }
@@ -118,7 +119,7 @@ async function withRetry({ operation, isRateLimitError, label, timeoutMs = CALL_
       lastError = error;
 
       if (attempt === MAX_RETRIES) {
-        logger.error(`${label} failed after ${MAX_RETRIES} attempts: ${error.message}`);
+        logger.error(`${label} failed after ${MAX_RETRIES} attempts: ${describeError(error)}`);
         throw error;
       }
 
@@ -126,7 +127,7 @@ async function withRetry({ operation, isRateLimitError, label, timeoutMs = CALL_
       const delay = computeBackoff(attempt, rateLimit);
 
       logger.warn(
-        `${label} attempt ${attempt} failed, retrying in ${Math.round(delay / 1000)}s: ${error.message}`
+        `${label} attempt ${attempt} failed, retrying in ${Math.round(delay / 1000)}s: ${describeError(error)}`
       );
 
       if (onRetry) onRetry(error, attempt);

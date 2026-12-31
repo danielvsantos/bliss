@@ -1,4 +1,5 @@
 const express = require('express');
+const { describeError } = require('@bliss/shared/log-safety');
 const router = express.Router();
 const categorizationService = require('../services/categorizationService');
 const apiKeyAuth = require('../middleware/apiKeyAuth');
@@ -36,10 +37,10 @@ router.post('/', apiKeyAuth, async (req, res) => {
 
     try {
         await categorizationService.recordFeedback(description, categoryId, tenantId, parsedTransactionId);
-        logger.info(`Feedback accepted: tenant=${tenantId} category=${categoryId} desc="${description.substring(0, 50)}"`);
+        logger.info(`Feedback accepted: tenant=${tenantId} category=${categoryId} transaction=${parsedTransactionId ?? 'none'}`);
         res.status(200).json({ message: 'Feedback recorded' });
     } catch (error) {
-        logger.error(`Feedback processing failed: ${error.message}`);
+        logger.error(`Feedback processing failed: ${describeError(error)}`);
         res.status(500).json({ error: 'Failed to record feedback' });
     }
 });
@@ -78,7 +79,7 @@ router.post('/batch', apiKeyAuth, async (req, res) => {
             await categorizationService.recordFeedback(description, parsedCategoryId, tenantId, parsedTransactionId);
             accepted++;
         } catch (error) {
-            logger.error(`Batch feedback entry failed: ${error.message}`);
+            logger.error(`Batch feedback entry failed: ${describeError(error)}`);
             failed++;
         }
     }

@@ -6,10 +6,14 @@ import {
   run,
   keyFingerprint,
 } from '../../../scripts/rotate-encryption-key.mjs';
+import { isReviewCiphertext } from '@bliss/shared/encryption';
 import { ROTATION_COVERAGE } from '../../../scripts/lib/encryptionRotationCoverage.mjs';
 
 const OLD_SECRET = 'old-secret-for-rotation-tests';
 const NEW_SECRET = 'new-secret-for-rotation-tests';
+
+/** One row of the readable/encrypted count query: 0 unless given. */
+const readableCounts = (counts = {}) => new Proxy(counts, { get: (target, key) => target[key] ?? 0 });
 
 describe('rotate-encryption-key: crypto helpers', () => {
   it('keyFingerprint is stable for a given secret and differs across secrets', () => {
@@ -238,21 +242,21 @@ describe('rotate-encryption-key: run() drives every ROTATION_COVERAGE entry', ()
     const oldHelpers = createKeyHelpers(OLD_SECRET, OLD_SECRET);
 
     const plaintextFor = (fieldName) => {
-      if (fieldName === 'rawJson') return JSON.stringify({ ok: true, txn: 'sample' });
+      if (['rawJson', 'rawData', 'updateDiff'].includes(fieldName)) return JSON.stringify({ ok: true, txn: 'sample' });
       if (fieldName === 'email') return 'user@example.com';
       return `${fieldName}-value`;
     };
 
     const tables = {};
     for (const entry of ROTATION_COVERAGE) {
-      const row = { id: `${entry.prismaModel}-1` };
+      const row = tables[entry.prismaModel]?.[0] ?? { id: `${entry.prismaModel}-1` };
       for (const field of entry.fields) {
-        row[field.name] = await oldHelpers.encrypt(plaintextFor(field.name), field.searchable);
+        row[field.name] = await oldHelpers.encrypt(plaintextFor(field.name), field.searchable, field.sharedSalt);
       }
       tables[entry.prismaModel] = [row];
     }
 
-    const prisma = {};
+    const prisma = { $queryRawUnsafe: async () => [readableCounts()] };
     for (const [modelName, rows] of Object.entries(tables)) {
       prisma[modelName] = {
         findMany: async ({ cursor }) => (cursor ? [] : rows.map((r) => ({ ...r }))),
@@ -276,7 +280,27 @@ describe('rotate-encryption-key: run() drives every ROTATION_COVERAGE entry', ()
       for (const field of entry.fields) {
         expect(await newHelpers.isOnNewKey(row[field.name])).toBe(true);
         expect(await newHelpers.decrypt(row[field.name])).toBe(plaintextFor(field.name));
+        // Review text must keep the shared salt, or review pages become slow (#184).
+        expect(isReviewCiphertext(row[field.name])).toBe(Boolean(field.sharedSalt));
       }
+    }
+  });
+
+  it('refuses to start while review text is still stored readable, and names the conversion (#184)', async () => {
+    const prisma = { $queryRawUnsafe: async () => [readableCounts({ name_readable: 3 })] };
+    await expect(run({ prisma, newSecret: NEW_SECRET, oldSecret: OLD_SECRET })).rejects.toThrow(/encrypt-review-data\.mjs/);
+  });
+
+  it('derives the key of the shared salt once per secret', async () => {
+    const secret = 'shared-salt-derivation-count';
+    const { encrypt, resolve } = createKeyHelpers(secret, OLD_SECRET);
+    const spy = vi.spyOn(crypto, 'pbkdf2');
+    try {
+      const values = await Promise.all(Array.from({ length: 50 }, (_, i) => encrypt(`v${i}`, false, true)));
+      for (const v of values) await resolve(v);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
     }
   });
 });

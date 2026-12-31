@@ -21,6 +21,7 @@ import { StatusCodes } from 'http-status-codes';
 import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../../prisma/prisma';
 import { isAdminAuthorized as isAdminAuthorizedShared } from '../../../../utils/adminAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const ALLOWED_PORTFOLIO_STRATEGIES = [
   'TICKER',
@@ -165,7 +166,7 @@ export default async function handler(req, res) {
     });
   } catch (error) {
     Sentry.captureException(error);
-    console.error(`[admin/default-categories/[code]] PUT '${code}' failed:`, error.message);
+    console.error(`[admin/default-categories/[code]] PUT '${code}' failed:`, describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Failed to update default category',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

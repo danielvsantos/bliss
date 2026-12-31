@@ -21,6 +21,7 @@ import {
   WORKER_HEARTBEAT_KEY,
 } from '@bliss/shared/activity';
 import { getRedisClient } from './redisClient.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export async function readActivity(tenantId, now = Date.now()) {
   const redis = getRedisClient();
@@ -40,7 +41,7 @@ export async function readActivity(tenantId, now = Date.now()) {
     const [[, raw], [, last], [, workerKey]] = results;
     return summarize(raw, last, workerKey === 1, now);
   } catch (err) {
-    console.error('[activityStore] read failed:', err.message);
+    console.error('[activityStore] read failed:', describeError(err));
     return unavailable(now);
   }
 }

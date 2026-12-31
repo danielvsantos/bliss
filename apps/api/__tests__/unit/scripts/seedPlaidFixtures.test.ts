@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { decrypt } from '../../../utils/encryption.js';
+import { decrypt, isReviewCiphertext } from '../../../utils/encryption.js';
 import { buildFakePlaidPayload, buildFixturePlaidTransaction } from '../../../scripts/seed-plaid-fixtures.mjs';
 
 describe('seed-plaid-fixtures', () => {
@@ -21,5 +21,12 @@ describe('seed-plaid-fixtures', () => {
     const a = buildFixturePlaidTransaction('item', 1);
     const b = buildFixturePlaidTransaction('item', 2);
     expect(a.plaidTransactionId).not.toBe(b.plaidTransactionId);
+  });
+
+  it('encrypts the review text itself, because it uses a raw client (#184)', () => {
+    const record = buildFixturePlaidTransaction('item', 7);
+    expect(isReviewCiphertext(record.name)).toBe(true);
+    expect(isReviewCiphertext(record.merchantName)).toBe(true);
+    expect(decrypt(record.name)).toBe('Fixture Merchant #7');
   });
 });

@@ -2,6 +2,7 @@ const { Queue } = require('bullmq');
 const { getRedisConnection } = require('../utils/redis');
 const { trackQueue } = require('../utils/activityTracker');
 const logger = require('../utils/logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const SMART_IMPORT_QUEUE_NAME = 'smart-import';
 
@@ -37,9 +38,7 @@ const getSmartImportQueue = () => {
     trackQueue(smartImportQueue);
 
     smartImportQueue.on('error', (err) => {
-      logger.error(`Smart Import Queue Error: ${err.message}`, {
-        stack: err.stack,
-      });
+      logger.error(`Smart Import Queue Error: ${describeError(err)}`);
     });
   }
   return smartImportQueue;

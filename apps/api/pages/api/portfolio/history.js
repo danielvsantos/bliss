@@ -7,6 +7,7 @@ import { withAuth } from '../../../utils/withAuth.js';
 import { batchFetchRates } from '../../../utils/currencyConversion.js';
 import { produceEvent } from '../../../utils/produceEvent.js';
 import { eventOrigin } from '../../../utils/eventOrigin.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   // Apply rate limiting
@@ -248,7 +249,7 @@ async function handleGet(req, res) {
     }
   } catch (err) {
     // Non-critical: don't fail the GET request over a staleness check
-    console.warn('Failed staleness check for portfolio history:', err.message);
+    console.warn('Failed staleness check for portfolio history:', describeError(err));
   }
 
   if (from && isNaN(new Date(from).getTime())) {
@@ -393,7 +394,7 @@ async function handleGet(req, res) {
       history: formattedHistory,
     });
   } catch (error) {
-    console.error('Failed to fetch portfolio history:', error);
+    console.error('Failed to fetch portfolio history:', describeError(error));
     Sentry.captureException(error);
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Failed to fetch portfolio history',

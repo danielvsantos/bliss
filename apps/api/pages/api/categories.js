@@ -8,6 +8,7 @@ import { CUSTOM_CATEGORY_HINTS, customCategorySystemFields, systemFieldsForTypeC
 import { withAuth } from '../../utils/withAuth.js';
 import { produceEvent } from '../../utils/produceEvent.js';
 import { eventOrigin } from '../../utils/eventOrigin.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 // Types whose transactions the portfolio pipeline turns into holdings
 // (process-portfolio-changes selects on category.type).
@@ -49,7 +50,7 @@ await new Promise((resolve, reject) => {
         break;
     }
   } catch (error) {
-    console.error('Categories error:', error);
+    console.error('Categories error:', describeError(error));
     Sentry.captureException(error);
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Server Error',
@@ -146,7 +147,7 @@ async function handleGet(req, res, tenantId) {
       res.status(StatusCodes.OK).json(response);
       return;
     } catch (error) {
-      console.error('Query error:', error);
+      console.error('Query error:', describeError(error));
       res.status(StatusCodes.BAD_REQUEST).json({
         error: 'Query Failed',
         details: error.message

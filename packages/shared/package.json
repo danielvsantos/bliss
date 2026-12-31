@@ -16,6 +16,10 @@
       "require": "./dist/sentryScrub.cjs",
       "import": "./dist/sentryScrub.js"
     },
+    "./log-safety": {
+      "require": "./dist/logSafety.cjs",
+      "import": "./dist/logSafety.js"
+    },
     "./portfolio": {
       "require": "./dist/portfolio/index.cjs",
       "import": "./dist/portfolio/index.js"
@@ -42,8 +46,8 @@
     }
   },
   "scripts": {
-    "build": "tsup src/encryption.js src/storage/index.js src/sentryScrub.js src/portfolio/index.js src/activity/index.js src/enablebanking/index.js src/etoro/index.js src/bankTxLabel.js src/import/index.js --format esm,cjs --out-dir dist --no-splitting --external @google-cloud/storage",
-    "dev": "tsup src/encryption.js src/storage/index.js src/sentryScrub.js src/portfolio/index.js src/activity/index.js src/enablebanking/index.js src/etoro/index.js src/bankTxLabel.js src/import/index.js --format esm,cjs --out-dir dist --no-splitting --external @google-cloud/storage --watch"
+    "build": "tsup src/encryption.js src/storage/index.js src/sentryScrub.js src/logSafety.js src/portfolio/index.js src/activity/index.js src/enablebanking/index.js src/etoro/index.js src/bankTxLabel.js src/import/index.js --format esm,cjs --out-dir dist --no-splitting --external @google-cloud/storage",
+    "dev": "tsup src/encryption.js src/storage/index.js src/sentryScrub.js src/logSafety.js src/portfolio/index.js src/activity/index.js src/enablebanking/index.js src/etoro/index.js src/bankTxLabel.js src/import/index.js --format esm,cjs --out-dir dist --no-splitting --external @google-cloud/storage --watch"
   },
   "peerDependencies": {
     "@google-cloud/storage": "^7.0.0"

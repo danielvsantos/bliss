@@ -4,6 +4,7 @@ import * as Sentry from '@sentry/nextjs';
 import { cors } from '../../../utils/cors.js';
 import { rateLimiters } from '../../../utils/rateLimit.js';
 import { withAuth } from '../../../utils/withAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   // Apply rate limiting
@@ -29,7 +30,7 @@ export default withAuth(async function handler(req, res) {
       user: { id: fullUser.id, email: fullUser.email, name: fullUser.name, role: fullUser.role, tenant: fullUser.tenant, profilePictureUrl: fullUser.profilePictureUrl, provider: fullUser.provider }
     });
   } catch (error) {
-    console.error('Session check error:', error);
+    console.error('Session check error:', describeError(error));
     return res.status(500).json({ error: 'Failed to retrieve session' });
   }
 });

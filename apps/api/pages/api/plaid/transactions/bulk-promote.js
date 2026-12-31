@@ -10,6 +10,7 @@ import { bankTxLabel } from '@bliss/shared/bank-tx-label';
 import { computeTransactionHash, buildDuplicateHashSet } from '../../../../utils/transactionHash.js';
 import { fetchWithTimeout } from '../../../../utils/fetchWithTimeout.js';
 import { resolveTagsByName } from '../../../../utils/tagUtils.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3001';
 const BACKEND_API_KEY = process.env.INTERNAL_API_KEY;
@@ -241,7 +242,7 @@ export default withAuth(async function handler(req, res) {
       try {
         resolvedTags = await resolveTagsByName(tagsInput, user.tenantId, user.email);
       } catch (err) {
-        console.error(`Bulk promote tag resolution error: ${err.message}`);
+        console.error(`Bulk promote tag resolution error: ${describeError(err)}`);
         Sentry.captureException(err);
         resolvedTags = [];
       }
@@ -276,7 +277,7 @@ export default withAuth(async function handler(req, res) {
       );
       for (const r of linkResults) {
         if (r.status === 'fulfilled') promoted++;
-        else { console.error(`Bulk promote link error: ${r.reason?.message}`); errors++; }
+        else { console.error(`Bulk promote link error: ${describeError(r.reason)}`); errors++; }
       }
     }
 
@@ -318,7 +319,7 @@ export default withAuth(async function handler(req, res) {
               await prisma.transactionTag.createMany({ data: tagRows, skipDuplicates: true });
             }
           } catch (err) {
-            console.error(`Bulk promote tag attachment error: ${err.message}`);
+            console.error(`Bulk promote tag attachment error: ${describeError(err)}`);
             Sentry.captureException(err);
             tagsApplied = false;
           }
@@ -344,11 +345,11 @@ export default withAuth(async function handler(req, res) {
         );
         for (const r of updateResults) {
           if (r.status === 'fulfilled') promoted++;
-          else { console.error(`Bulk promote update error: ${r.reason?.message}`); errors++; }
+          else { console.error(`Bulk promote update error: ${describeError(r.reason)}`); errors++; }
         }
       } catch (err) {
         // createMany or findMany failed — all toCreate items are errors
-        console.error(`Bulk promote batch create error: ${err.message}`);
+        console.error(`Bulk promote batch create error: ${describeError(err)}`);
         Sentry.captureException(err);
         errors += toCreate.length;
       }
@@ -372,7 +373,7 @@ export default withAuth(async function handler(req, res) {
           body: JSON.stringify({ tenantId: user.tenantId, entries: feedbackEntries }),
         }, 25000).catch((err) => {
           // Feedback is non-critical — log but don't alert Sentry for timeouts
-          console.warn(`Bulk promote batch feedback error: ${err.message}`);
+          console.warn(`Bulk promote batch feedback error: ${describeError(err)}`);
           if (err.name !== 'AbortError') {
             Sentry.captureException(err, { extra: { eventType: 'feedback-batch', count: feedbackEntries.length } });
           }
@@ -403,7 +404,7 @@ export default withAuth(async function handler(req, res) {
     });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Bulk promote error:', error);
+    console.error('Bulk promote error:', describeError(error));
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Server Error',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

@@ -26,7 +26,7 @@ process.env.UV_THREADPOOL_SIZE = process.env.UV_THREADPOOL_SIZE || '16';
 
 import crypto from 'crypto';
 import { PrismaClient } from '@prisma/client';
-import { encryptedFields } from '@bliss/shared/encryption';
+import { encryptedFields, REVIEW_SALT } from '@bliss/shared/encryption';
 import { ROTATION_COVERAGE, assertCoverageComplete } from './lib/encryptionRotationCoverage.mjs';
 import { mapWithConcurrency } from './lib/concurrency.mjs';
 
@@ -43,6 +43,17 @@ const MIN_ENC_LENGTH  = SALT_LENGTH + IV_LENGTH + AUTH_TAG_LENGTH + 1;
 // captured once at module load) so real usage and test spies
 // (vi.spyOn(crypto, 'pbkdf2')) go through the same call path.
 function deriveKey(salt, secret) {
+  // Review text shares one salt (#184): derive its key once per secret.
+  if (salt.equals(REVIEW_SALT)) {
+    if (!reviewKeys.has(secret)) reviewKeys.set(secret, runPbkdf2(salt, secret));
+    return reviewKeys.get(secret);
+  }
+  return runPbkdf2(salt, secret);
+}
+
+const reviewKeys = new Map();
+
+function runPbkdf2(salt, secret) {
   return new Promise((resolve, reject) => {
     crypto.pbkdf2(secret, salt, 100000, 32, 'sha256', (err, key) => {
       if (err) reject(err);
@@ -57,6 +68,9 @@ export function keyFingerprint(secret) {
 
 /** Throws on auth-tag failure — never falls back to another key. */
 export async function tryDecryptStrict(encryptedText, secret) {
+  if (typeof encryptedText !== 'string') {
+    throw new Error('value is stored readable — run encrypt-review-data.mjs');
+  }
   const buffer = Buffer.from(encryptedText, 'base64');
   if (buffer.length < MIN_ENC_LENGTH) {
     throw new Error('value is too short to be AES-256-GCM ciphertext');

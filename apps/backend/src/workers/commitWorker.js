@@ -14,6 +14,9 @@ const {
     formatHoldBack,
     summarizeHeldBack,
 } = require('@bliss/shared/import');
+const { SafeError, describeError } = require('@bliss/shared/log-safety');
+const { finalizeCommit } = require('../services/stagedImportCleanup');
+const { stagedImportErrorDetails } = require('../utils/stagedImportError');
 
 const COMMIT_BATCH_SIZE = 200;
 
@@ -52,6 +55,19 @@ function holdBackCodes(row, category) {
 }
 
 /**
+ * Report 100% after finalizeCommit(). The import is finished by then, so a
+ * failure here must not fail the job: a retry would find the import COMMITTED,
+ * throw, and mark it ERROR after its rows are gone.
+ */
+async function reportDone(job, stagedImportId) {
+    try {
+        await job.updateProgress(100);
+    } catch (error) {
+        logger.warn(`[CommitWorker] Could not report progress for finished import ${stagedImportId}: ${describeError(error)}`);
+    }
+}
+
+/**
  * Process a smart-import commit job.
  * Promotes CONFIRMED StagedImportRows to Transaction records in batches,
  * links tags, triggers embedding feedback, and produces downstream events.
@@ -76,10 +92,10 @@ const processCommitJob = async (job) => {
         });
 
         if (!stagedImport) {
-            throw new Error(`StagedImport ${stagedImportId} not found`);
+            throw new SafeError(`StagedImport ${stagedImportId} not found`);
         }
         if (stagedImport.status !== 'COMMITTING') {
-            throw new Error(`StagedImport status is "${stagedImport.status}", expected "COMMITTING"`);
+            throw new SafeError(`StagedImport status is "${stagedImport.status}", expected "COMMITTING"`);
         }
 
         // ─── 2. Reset progress for commit phase ─────────────────────────────
@@ -118,15 +134,12 @@ const processCommitJob = async (job) => {
 
             const heldBack = summarizeHeldBack([]);
             const finalStatus = (!isPartialCommit && remainingCount === 0) ? 'COMMITTED' : 'READY';
-            await prisma.stagedImport.update({
-                where: { id: stagedImportId },
-                data: {
-                    status: finalStatus,
-                    progress: 100,
-                    errorDetails: { commitResult: { transactionCount: 0, updateCount: 0, remaining: remainingCount, heldBack } },
-                },
+            await finalizeCommit({
+                stagedImportId,
+                status: finalStatus,
+                commitResult: { transactionCount: 0, updateCount: 0, remaining: remainingCount, heldBack },
             });
-            await job.updateProgress(100);
+            await reportDone(job, stagedImportId);
 
             logger.info(`[CommitWorker] No confirmed rows for ${stagedImportId}. Status → ${finalStatus}`);
             return { stagedImportId, transactionCount: 0, updateCount: 0, remaining: remainingCount, heldBack };
@@ -185,7 +198,7 @@ const processCommitJob = async (job) => {
             for (const row of createRows) {
                 const codes = holdBackCodes(row, categoryById.get(row.suggestedCategoryId));
                 if (codes.length > 0) {
-                    logger.warn(`[CommitWorker] Holding back row ${row.id} — ${codes.join(',')} (ticker=${row.ticker}, qty=${row.assetQuantity}, price=${row.assetPrice}, accountId=${row.accountId})`);
+                    logger.warn(`[CommitWorker] Holding back row ${row.id} — ${codes.join(',')}`);
                     rowIdToHoldBack.set(row.id, codes);
                     continue;
                 }
@@ -298,14 +311,14 @@ const processCommitJob = async (job) => {
                 logger.info(`[CommitWorker] Batch ${batchNumber}: ${duplicateRowIds.length} row(s) flagged as POTENTIAL_DUPLICATE`);
             }
             // One write per distinct reason combination (a handful), not per row.
-            for (const [message, ids] of heldBackGroups) {
+            for (const [heldBackCode, ids] of heldBackGroups) {
                 statusUpdates.push(
                     prisma.stagedImportRow.updateMany({
                         where: { id: { in: ids } },
-                        data: { status: 'STAGED', errorMessage: message },
+                        data: { status: 'STAGED', errorMessage: heldBackCode },
                     })
                 );
-                logger.info(`[CommitWorker] Batch ${batchNumber}: ${ids.length} row(s) returned to STAGED (${message.slice(HOLD_BACK_PREFIX.length)})`);
+                logger.info(`[CommitWorker] Batch ${batchNumber}: ${ids.length} row(s) returned to STAGED (${heldBackCode.slice(HOLD_BACK_PREFIX.length)})`);
             }
             await Promise.all(statusUpdates);
 
@@ -364,7 +377,7 @@ const processCommitJob = async (job) => {
                     totalUpdated++;
                     updatedRowIds.push(row.id);
                 } catch (err) {
-                    logger.error(`[CommitWorker] Failed to update tx ${row.updateTargetId}: ${err.message}`);
+                    logger.error(`[CommitWorker] Failed to update tx ${row.updateTargetId}: ${describeError(err)}`);
                     heldBackCodeLists.push(['UPDATE_FAILED']);
                     await prisma.stagedImportRow.update({
                         where: { id: row.id },
@@ -442,7 +455,7 @@ const processCommitJob = async (job) => {
                         categorizationService
                             .recordFeedback(row.description, row.suggestedCategoryId, tenantId)
                             .catch((err) =>
-                                logger.warn(`[CommitWorker] Embedding feedback failed for "${row.description}": ${err.message}`)
+                                logger.warn(`[CommitWorker] Embedding feedback failed for row ${row.id}: ${describeError(err)}`)
                             )
                     )
                 ).catch(() => {});
@@ -501,15 +514,10 @@ const processCommitJob = async (job) => {
         // ─── 6. Final status update ─────────────────────────────────────────
         const heldBack = summarizeHeldBack(heldBackCodeLists);
         const finalStatus = remainingCount === 0 ? 'COMMITTED' : 'READY';
-        await prisma.stagedImport.update({
-            where: { id: stagedImportId },
-            data: {
-                status: finalStatus,
-                progress: 100,
-                errorDetails: {
-                    commitResult: { transactionCount: totalCreated, updateCount: totalUpdated, remaining: remainingCount, heldBack },
-                },
-            },
+        await finalizeCommit({
+            stagedImportId,
+            status: finalStatus,
+            commitResult: { transactionCount: totalCreated, updateCount: totalUpdated, remaining: remainingCount, heldBack },
         });
         // Structured line per commit — the success metric needs history that
         // errorDetails (overwritten each commit) does not keep.
@@ -521,7 +529,7 @@ const processCommitJob = async (job) => {
             heldBackTotal: heldBack.total,
             byReason: heldBack.byReason,
         });
-        await job.updateProgress(100);
+        await reportDone(job, stagedImportId);
 
         // ─── 7. Produce TRANSACTIONS_IMPORTED event (direct queue) ──────────
         try {
@@ -533,7 +541,7 @@ const processCommitJob = async (job) => {
             });
         } catch (eventErr) {
             // Non-fatal — transactions are committed, event can be retried
-            logger.error(`[CommitWorker] Failed to enqueue TRANSACTIONS_IMPORTED event: ${eventErr.message}`);
+            logger.error(`[CommitWorker] Failed to enqueue TRANSACTIONS_IMPORTED event: ${describeError(eventErr)}`);
             Sentry.captureException(eventErr);
         }
 
@@ -563,17 +571,17 @@ const processCommitJob = async (job) => {
                     data: {
                         status: 'ERROR',
                         progress: 0,
-                        errorDetails: { message: error.message },
+                        errorDetails: stagedImportErrorDetails(error),
                     },
                 });
             } catch (updateErr) {
-                logger.error(`[CommitWorker] Failed to update StagedImport ${stagedImportId} to ERROR: ${updateErr.message}`);
+                logger.error(`[CommitWorker] Failed to update StagedImport ${stagedImportId} to ERROR: ${describeError(updateErr)}`);
             }
 
-            logger.error(`[CommitWorker] Commit failed for ${stagedImportId}: ${error.message}`);
+            logger.error(`[CommitWorker] Commit failed for ${stagedImportId}: ${describeError(error)}`);
             Sentry.captureException(error);
         } else {
-            logger.warn(`[CommitWorker] Commit attempt failed for ${stagedImportId}, will retry: ${error.message}`);
+            logger.warn(`[CommitWorker] Commit attempt failed for ${stagedImportId}, will retry: ${describeError(error)}`);
         }
 
         throw error;

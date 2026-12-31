@@ -20,6 +20,7 @@
 
 const Sentry = require('@sentry/node');
 const prisma = require('../../../prisma/prisma');
+const { describeError } = require('@bliss/shared/log-safety');
 const logger = require('../../utils/logger');
 const { getRedisConnection } = require('../../utils/redis');
 const { carryOrigin } = require('../../utils/activityTracker');
@@ -204,7 +205,7 @@ async function syncConnection(job) {
         // credentials. One probe with the same client decides.
         const credentialsInvalid = isCredentialError(err) && await confirmCredentialFailure(client);
         const details = {
-            error: credentialsInvalid ? 'CREDENTIALS_INVALID' : err.message,
+            error: credentialsInvalid ? 'CREDENTIALS_INVALID' : (err.name === 'EnableBankingError' ? err.message : String(describeError(err))),
             code: err.code || null,
             httpStatus: err.status ?? null,
             ...totals,

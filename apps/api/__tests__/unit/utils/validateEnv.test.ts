@@ -392,4 +392,25 @@ describe('validateEnv', () => {
       warnSpy.mockRestore();
     });
   });
+
+  describe('REVIEW_ENCRYPTION_WRITES (#184)', () => {
+    afterEach(() => { delete process.env.REVIEW_ENCRYPTION_WRITES; });
+
+    it.each([
+      ['off', /stored readable/],
+      ['false', /is not "on" or "off" — encryption stays on/],
+      ['on', null],
+      ['', null],
+    ])('%j', (value, expected) => {
+      setAllRequired();
+      setAllOptional();
+      process.env.REVIEW_ENCRYPTION_WRITES = value;
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      validateEnv();
+      const lines = warnSpy.mock.calls.flat().filter((l) => String(l).includes('REVIEW_ENCRYPTION_WRITES'));
+      warnSpy.mockRestore();
+      if (expected) expect(lines.join()).toMatch(expected);
+      else expect(lines).toEqual([]);
+    });
+  });
 });

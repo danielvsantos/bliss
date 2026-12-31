@@ -18,6 +18,7 @@ import {
   getTenantEnableBanking,
   notEnabled,
 } from '../../../../../utils/enableBanking.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   await applyRateLimit(req, res);
@@ -65,7 +66,7 @@ export default withAuth(async function handler(req, res) {
     return res.status(StatusCodes.ACCEPTED).json({ message: 'Sync triggered' });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('[enablebanking/sync] failed:', error.message);
+    console.error('[enablebanking/sync] failed:', describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Failed to trigger sync' });
   }
 });

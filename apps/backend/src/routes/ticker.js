@@ -1,4 +1,5 @@
 const express = require('express');
+const { describeError } = require('@bliss/shared/log-safety');
 const router = express.Router();
 const apiKeyAuth = require('../middleware/apiKeyAuth');
 const twelveDataService = require('../services/twelveDataService');
@@ -45,7 +46,7 @@ router.get('/search', apiKeyAuth, async (req, res) => {
         logger.info(`Ticker search for "${q}" (type=${type || 'stock'}): ${results.length} results`);
         res.status(200).json({ results });
     } catch (error) {
-        logger.error(`Ticker search failed for "${q}": ${error.message}`);
+        logger.error(`Ticker search failed for "${q}": ${describeError(error)}`);
         res.status(500).json({ error: 'Failed to search symbols' });
     }
 });
@@ -111,13 +112,13 @@ router.get('/profile', apiKeyAuth, async (req, res) => {
 
         // Fire-and-forget: populate SecurityMaster cache
         securityMasterService.upsertFromProfile(trimmed, profile).catch(err => {
-            logger.error(`[Ticker] Failed to cache profile for ${trimmed}`, { error: err.message });
+            logger.error(`[Ticker] Failed to cache profile for ${trimmed}`, { error: describeError(err) });
         });
 
         logger.info(`Ticker profile for "${trimmed}": ${profile.name}`);
         res.status(200).json(profile);
     } catch (error) {
-        logger.error(`Ticker profile failed for "${trimmed}": ${error.message}`);
+        logger.error(`Ticker profile failed for "${trimmed}": ${describeError(error)}`);
         res.status(500).json({ error: 'Failed to fetch symbol profile' });
     }
 });

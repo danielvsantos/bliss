@@ -6,6 +6,7 @@ const { createIncrementalHoldingsCalculator } = require('./holdings-calculator')
 const { getOrCreateCurrencyRate, getRatesForDateRange } = require('../../../services/currencyService');
 const { calculateTotalInvested } = require('../../../utils/portfolioItemStateCalculator');
 const { isDebtItem } = require('../../../utils/debtSchedule');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 
 // Prisma Accelerate enforces a 10-second execution timeout per query (P6004).
@@ -159,7 +160,7 @@ const generatePortfolioValuation = async (job) => {
             }
         }
     } catch (error) {
-        logger.error(`[Valuation] Failed to pre-fetch currency rates for tenant ${tenantId}.`, { error: error.message });
+        logger.error(`[Valuation] Failed to pre-fetch currency rates for tenant ${tenantId}.`, { error: describeError(error) });
         // We don't re-throw, allowing valuation to proceed with on-demand fetching via the fallback.
     }
     // --- End Change ---
@@ -201,7 +202,7 @@ const generatePortfolioValuation = async (job) => {
         // Redis write per 2 s and never throws (attached by portfolioWorker).
         job.reportProgress?.(i, assets.length);
         try {
-            logger.info(`[Valuation] Processing asset ${i + 1} of ${assets.length}: ${asset.symbol}`, { tenantId, assetId: asset.id });
+            logger.info(`[Valuation] Processing asset ${i + 1} of ${assets.length}: ${safeSymbol(asset.symbol)}`, { tenantId, assetId: asset.id });
 
             // --- New Logic for CASH assets with forward-filling ---
             if (asset.category.processingHint === 'CASH') {
@@ -276,7 +277,7 @@ const generatePortfolioValuation = async (job) => {
                     if (valueHistoryToCreate.length > 0) {
                         await batchCreateMany(prisma.portfolioValueHistory, valueHistoryToCreate, { skipDuplicates: true }, job.heartbeat);
                         totalSnapshotsCreated += valueHistoryToCreate.length;
-                        logger.info(`[Valuation] Created ${valueHistoryToCreate.length} history records for cash asset ${asset.symbol} (forward-filled to present)`);
+                        logger.info(`[Valuation] Created ${valueHistoryToCreate.length} history records for cash asset ${safeSymbol(asset.symbol)} (forward-filled to present)`);
                     }
                 }
                 // Skip the rest of the complex valuation logic for this asset
@@ -291,7 +292,7 @@ const generatePortfolioValuation = async (job) => {
             const transactionDates = getDatesWithTransactions();
 
             if (transactionDates.length === 0) {
-                logger.info(`[Valuation] No transactions or known prices found for asset ${asset.symbol}. Skipping.`, { tenantId, assetId: asset.id });
+                logger.info(`[Valuation] No transactions or known prices found for asset ${safeSymbol(asset.symbol)}. Skipping.`, { tenantId, assetId: asset.id });
                 continue;
             }
 
@@ -324,7 +325,7 @@ const generatePortfolioValuation = async (job) => {
             const effectiveEndDate = finalQuantity.isZero() ? lastTxDate : today;
             const endOfDayUTC = new Date(Date.UTC(effectiveEndDate.getUTCFullYear(), effectiveEndDate.getUTCMonth(), effectiveEndDate.getUTCDate()));
 
-            logger.info(`[Valuation] Starting daily processing loop for ${asset.symbol} from ${dayIterator.toISOString().split('T')[0]} to ${endOfDayUTC.toISOString().split('T')[0]}`, { tenantId, assetId: asset.id });
+            logger.info(`[Valuation] Starting daily processing loop for ${safeSymbol(asset.symbol)} from ${dayIterator.toISOString().split('T')[0]} to ${endOfDayUTC.toISOString().split('T')[0]}`, { tenantId, assetId: asset.id });
             
             // For market-priced assets, forward-fill the last known price when the API returns
             // no data (public holidays, exchange closures, TwelveData gaps).
@@ -354,7 +355,7 @@ const generatePortfolioValuation = async (job) => {
                 
                 // Only log first few iterations for debugging
                 if (iterationCount <= 5) {
-                    logger.info(`[Valuation] Processing iteration ${iterationCount} for ${asset.symbol} on ${dateStr} (quantity: ${quantity.toString()})`, { 
+                    logger.info(`[Valuation] Processing iteration ${iterationCount} for ${safeSymbol(asset.symbol)} on ${dateStr} (quantity: ${quantity.toString()})`, { 
                         tenantId, 
                         assetId: asset.id,
                         advancing: `${previousDate} → ${dayIterator.toISOString().split('T')[0]}`
@@ -378,7 +379,7 @@ const generatePortfolioValuation = async (job) => {
                         copyValueInUSD = converted.usd;
                         priceSource = priceData.source;
                     } else {
-                        logger.warn(`Could not convert eToro copy value of ${asset.symbol} on ${dateStr} to ${asset.currency}. Storing 0.`, { tenantId, assetId: asset.id });
+                        logger.warn(`Could not convert eToro copy value of ${safeSymbol(asset.symbol)} on ${dateStr} to ${asset.currency}. Storing 0.`, { tenantId, assetId: asset.id });
                     }
                 } else if (priceData && priceData.price) {
                     if (isBackfillable) lastKnownPrice = priceData;
@@ -407,10 +408,10 @@ const generatePortfolioValuation = async (job) => {
                             priceSource = 'COST_BASIS_FALLBACK';
                         }
                     } else {
-                        logger.warn(`Could not find price for MANUAL asset ${asset.symbol} on ${dateStr}. A manual price exists, but not for this date or a prior one.`, { tenantId, assetId: asset.id });
+                        logger.warn(`Could not find price for MANUAL asset ${safeSymbol(asset.symbol)} on ${dateStr}. A manual price exists, but not for this date or a prior one.`, { tenantId, assetId: asset.id });
                     }
                 } else if (quantity.gt(0)) {
-                    logger.warn(`Could not find price for ${asset.symbol} on event date ${currentDate.toISOString().split('T')[0]}. Total value will be 0.`, { tenantId, assetId: asset.id });
+                    logger.warn(`Could not find price for ${safeSymbol(asset.symbol)} on event date ${currentDate.toISOString().split('T')[0]}. Total value will be 0.`, { tenantId, assetId: asset.id });
                 }
 
                 let valueInUSD = new Decimal(0);
@@ -448,13 +449,13 @@ const generatePortfolioValuation = async (job) => {
             if (holdingsToCreate.length > 0) {
                 await batchCreateMany(prisma.portfolioHolding, holdingsToCreate, { skipDuplicates: true }, job.heartbeat);
                 totalHoldingsCreated += holdingsToCreate.length;
-                logger.info(`[Valuation] Created ${holdingsToCreate.length} holding records for asset ${asset.symbol}`, { tenantId, assetId: asset.id });
+                logger.info(`[Valuation] Created ${holdingsToCreate.length} holding records for asset ${safeSymbol(asset.symbol)}`, { tenantId, assetId: asset.id });
             }
 
             if (valueHistoryToCreate.length > 0) {
                 await batchCreateMany(prisma.portfolioValueHistory, valueHistoryToCreate, { skipDuplicates: true }, job.heartbeat);
                 totalSnapshotsCreated += valueHistoryToCreate.length;
-                logger.info(`[Valuation] Created ${valueHistoryToCreate.length} history records for asset ${asset.symbol}`, { tenantId, assetId: asset.id });
+                logger.info(`[Valuation] Created ${valueHistoryToCreate.length} history records for asset ${safeSymbol(asset.symbol)}`, { tenantId, assetId: asset.id });
             }
 
             // --- Final Step: Update the master PortfolioItem with the final calculated state ---
@@ -515,14 +516,13 @@ const generatePortfolioValuation = async (job) => {
                         totalInvestedInUSD: totalInvestedInUSD,
                     }
                 });
-                logger.info(`[Valuation] Updated final state for PortfolioItem ${asset.symbol}`, { tenantId, assetId: asset.id });
+                logger.info(`[Valuation] Updated final state for PortfolioItem ${safeSymbol(asset.symbol)}`, { tenantId, assetId: asset.id });
             }
 
         } catch (error) {
-            logger.error(`Error processing valuation for asset ${asset.id}: ${error.message}`, {
+            logger.error(`Error processing valuation for asset ${asset.id}: ${describeError(error)}`, {
                 tenantId,
                 assetId: asset.id,
-                stack: error.stack,
             });
         }
     }

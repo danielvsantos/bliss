@@ -2,6 +2,7 @@ const { Decimal } = require('@prisma/client/runtime/library');
 const logger = require('../../../../utils/logger');
 const prisma = require('../../../../../prisma/prisma.js');
 const { getHistoricalStockPrice } = require('../../../../services/stockService');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 /**
  * Pricing strategy for API_FUND (ETFs, mutual funds).
@@ -68,7 +69,7 @@ const getPrice = async (portfolioItem, targetDate, priceCaches) => {
         // Track consecutive failures
         priceCaches._consecutiveApiFailures = (priceCaches._consecutiveApiFailures || 0) + 1;
         if (priceCaches._consecutiveApiFailures === MAX_CONSECUTIVE_API_FAILURES) {
-            logger.warn(`[API_FUND] ${MAX_CONSECUTIVE_API_FAILURES} consecutive API failures for ${portfolioItem.symbol} — skipping further API calls for this run.`);
+            logger.warn(`[API_FUND] ${MAX_CONSECUTIVE_API_FAILURES} consecutive API failures for ${safeSymbol(portfolioItem.symbol)} — skipping further API calls for this run.`);
         }
 
         // Save a noData sentinel so we don't call the API again for this date on
@@ -99,7 +100,7 @@ const getPrice = async (portfolioItem, targetDate, priceCaches) => {
                 update: { noData: true },
             });
         } catch (err) {
-            logger.warn(`[API_FUND] Failed to save no-data sentinel for ${portfolioItem.symbol} on ${targetDateStr}: ${err.message}`);
+            logger.warn(`[API_FUND] Failed to save no-data sentinel for ${safeSymbol(portfolioItem.symbol)} on ${targetDateStr}: ${describeError(err)}`);
         }
         dbPriceMap.set(targetDateStr, { noData: true });
     }

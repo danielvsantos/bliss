@@ -71,7 +71,7 @@ describe('reportWorkerFailure', () => {
           worker: 'portfolioWorker',
           attempt: '1/3',
           willRetry: true,
-          error: 'transient',
+          error: expect.objectContaining({ name: 'Error' }),
         })
       );
       expect(logger.error).not.toHaveBeenCalled();

@@ -37,6 +37,7 @@
 
 const { release } = require('./singleFlightLock');
 const logger = require('./logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const TERMINAL_JOBS = {
     'full-portfolio': 'value-all-assets',
@@ -71,7 +72,7 @@ async function maybeReleaseRebuildLock(job) {
             tenantId,
             scope: meta.rebuildType,
             jobId: job.id,
-            error: err.message,
+            error: describeError(err),
         });
     }
 }

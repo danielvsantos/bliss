@@ -11,6 +11,7 @@ import {
   serializeApiKey,
   validateKeyInput,
 } from '../../../../../services/integrations.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 /**
  * Integrations & API tokens (#84) — tenant admin only.
@@ -75,7 +76,7 @@ export default withAuth(async function handler(req, res) {
     return res.status(StatusCodes.CREATED).json({ apiKey: serializeApiKey(apiKey), token });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('integrations/[id]/keys: request failed', { message: error?.message });
+    console.error('integrations/[id]/keys: request failed', { error: describeError(error) });
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Internal server error' });
   }
 }, { requireRole: 'admin' });

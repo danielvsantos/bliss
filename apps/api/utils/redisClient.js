@@ -13,6 +13,7 @@
  */
 
 import Redis from 'ioredis';
+import { describeError } from '@bliss/shared/log-safety';
 
 let redis = null;
 
@@ -29,7 +30,7 @@ export function getRedisClient() {
     commandTimeout: 2000,
   });
   redis.on('error', (err) => {
-    console.error('[redisClient] Redis error:', err.message);
+    console.error('[redisClient] Redis error:', describeError(err));
   });
   return redis;
 }

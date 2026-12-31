@@ -2,6 +2,7 @@ const { Queue } = require('bullmq');
 const { getRedisConnection } = require('../utils/redis');
 const { trackQueue } = require('../utils/activityTracker');
 const logger = require('../utils/logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const PORTFOLIO_QUEUE_NAME = 'portfolio';
 
@@ -22,11 +23,11 @@ const getPortfolioQueue = () => {
         trackQueue(portfolioQueueInstance);
 
         portfolioQueueInstance.on('error', (error) => {
-            logger.error(`Portfolio queue error:`, { error: error.message });
+            logger.error(`Portfolio queue error:`, { error: describeError(error) });
         });
 
         portfolioQueueInstance.on('failed', (job, error) => {
-            logger.error(`Portfolio job failed:`, { jobId: job.id, name: job.name, error: error.message });
+            logger.error(`Portfolio job failed:`, { jobId: job.id, name: job.name, error: describeError(error) });
         });
     }
     return portfolioQueueInstance;
@@ -46,7 +47,7 @@ async function enqueuePortfolioJob(jobName, data) {
         await getPortfolioQueue().add(jobName, data);
         logger.info(`Successfully enqueued portfolio job: ${jobName}`);
     } catch (error) {
-        logger.error(`Failed to enqueue portfolio job: ${jobName}`, { error });
+        logger.error(`Failed to enqueue portfolio job: ${jobName}`, { error: describeError(error) });
         throw error;
     }
 }

@@ -1,5 +1,6 @@
 const prisma = require('../../prisma/prisma');
 const logger = require('./logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 // ─── Legacy global cache (used by analyticsWorker) ────────────────────────────
 let groupToTypeMap = new Map();
@@ -50,7 +51,7 @@ async function refreshCategoryCache() {
     const loaded = await _rebuildGlobalMaps();
     logger.info(`Global category cache refreshed. Loaded ${loaded} categories.`);
   } catch (error) {
-    logger.error('Failed to refresh global category cache:', error);
+    logger.error('Failed to refresh global category cache:', describeError(error));
   }
 }
 
@@ -87,10 +88,10 @@ async function waitForSchemaAndRefresh({ maxWaitMs = 120000, retryDelayMs = 2000
       if (schemaMissing) {
         logger.error(
           `Failed to refresh global category cache: schema still not ready after ${maxWaitMs}ms`,
-          error
+          describeError(error)
         );
       } else {
-        logger.error('Failed to refresh global category cache:', error);
+        logger.error('Failed to refresh global category cache:', describeError(error));
       }
       return;
     }
@@ -169,7 +170,7 @@ async function getCategoriesForTenant(tenantId) {
     logger.info(`Tenant category cache refreshed for ${tenantId}. Loaded ${categories.length} categories.`);
     return categories;
   } catch (error) {
-    logger.error(`Failed to refresh tenant category cache for ${tenantId}:`, error);
+    logger.error(`Failed to refresh tenant category cache for ${tenantId}:`, describeError(error));
 
     // Return stale cache if available, otherwise empty array
     if (cached) {

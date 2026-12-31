@@ -27,6 +27,7 @@
 
 const Sentry = require('@sentry/node');
 const logger = require('./logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 /**
  * Whether this failure exhausted the job's attempts (BullMQ will not retry).
@@ -51,19 +52,19 @@ function reportWorkerFailure({ workerName, job, error, extra = {} }) {
     const attemptsMade = job?.attemptsMade || 0;
     const finalAttempt = isFinalAttempt(job);
 
-    const logPayload = {
+    const context = {
         worker: workerName,
         jobName: job?.name,
         jobId: job?.id,
         tenantId: job?.data?.tenantId,
         attempt: `${attemptsMade}/${totalAttempts}`,
         willRetry: !finalAttempt,
-        error: error?.message,
+        error: describeError(error),
     };
 
     if (finalAttempt) {
         // Final attempt exhausted — this is a real failure, log at error and page Sentry.
-        logger.error(`${workerName} job failed (final attempt)`, logPayload);
+        logger.error(`${workerName} job failed (final attempt)`, context);
 
         Sentry.withScope((scope) => {
             scope.setTag('worker', workerName);
@@ -81,7 +82,7 @@ function reportWorkerFailure({ workerName, job, error, extra = {} }) {
     } else {
         // Transient failure — BullMQ will retry. Log at warn so we don't page on
         // recoverable errors (Prisma Accelerate cold start, P6004, Redis blips).
-        logger.warn(`${workerName} job failed, will retry`, logPayload);
+        logger.warn(`${workerName} job failed, will retry`, context);
     }
 }
 

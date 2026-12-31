@@ -18,11 +18,41 @@ if (!ENCRYPTION_SECRET) {
 const KEY_CACHE_MAX_SIZE = 500;
 const keyCache = new Map();
 
+// ─── Review text: one shared salt (#184) ──────────────────────────────────────
+// The review tables (PlaidTransaction, StagedImportRow) are read hundreds of
+// rows at a time. With a random salt per value every read needs its own PBKDF2
+// run (tens of ms each), so these fields share one fixed salt: the key is
+// derived once per process and each value then costs microseconds. The IV stays
+// random, so equal texts still produce different ciphertext, and the layout is
+// the same as every other field, so decrypt() can read it.
+// The salt is public and identical for every install: it adds no protection to
+// a weak ENCRYPTION_SECRET.
+export const REVIEW_SALT = crypto.createHash('sha256').update('bliss:review-text:v1').digest().subarray(0, SALT_LENGTH);
+
+// 15 of the 16 salt bytes are exactly 20 base64 characters: every review
+// ciphertext starts with them, whichever key was used. This is the "already
+// encrypted" test, in code and in SQL (LIKE prefix || '%').
+export const REVIEW_CIPHERTEXT_PREFIX = REVIEW_SALT.subarray(0, 15).toString('base64');
+
+// Keys derived from REVIEW_SALT, at most one per secret. Kept apart from
+// keyCache so a large Transaction read can never evict them.
+const reviewKeyCache = new Map();
+
 // Derive a key from the master secret and salt (with in-memory caching).
 // The cache key is namespaced by which secret is in use so current and
 // previous keys never share cache entries.
 function deriveKey(salt, secret = ENCRYPTION_SECRET) {
   const ns = secret === ENCRYPTION_SECRET ? 'cur' : 'prv';
+
+  if (salt.equals(REVIEW_SALT)) {
+    let reviewKey = reviewKeyCache.get(ns);
+    if (!reviewKey) {
+      reviewKey = crypto.pbkdf2Sync(secret, salt, 100000, 32, 'sha256');
+      reviewKeyCache.set(ns, reviewKey);
+    }
+    return reviewKey;
+  }
+
   const cacheKey = `${ns}:${salt.toString('hex')}`;
   const cached = keyCache.get(cacheKey);
   if (cached) return cached;
@@ -61,6 +91,10 @@ export function encrypt(text, isSearchable = false) {
     iv = crypto.randomBytes(IV_LENGTH);
   }
 
+  return seal(text, salt, iv);
+}
+
+function seal(text, salt, iv) {
   const key = deriveKey(salt);
   const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
 
@@ -115,6 +149,54 @@ export function decrypt(encryptedText) {
   }
 }
 
+// ─── Registry-driven field helpers ────────────────────────────────────────────
+// Used by both Prisma extensions and the encryption scripts, so a field's
+// config in `encryptedFields` is the only place that says how it is stored.
+
+/** True when a stored value is review ciphertext (`sharedSalt` fields). */
+export function isReviewCiphertext(value) {
+  return typeof value === 'string' && value.startsWith(REVIEW_CIPHERTEXT_PREFIX);
+}
+
+/**
+ * Temporary upgrade switch (#184): `REVIEW_ENCRYPTION_WRITES=off` stores review
+ * text readable, so an older version running next to this one never picks up a
+ * value it cannot read. Reads always understand both forms.
+ */
+export function reviewEncryptionWritesEnabled() {
+  return String(process.env.REVIEW_ENCRYPTION_WRITES ?? '').trim().toLowerCase() !== 'off';
+}
+
+// Prisma.DbNull / JsonNull / AnyNull are marker objects, not data.
+const isPrismaNull = (value) => typeof value === 'object' && typeof value?._getName === 'function';
+
+/** Encrypt a value for storage, following its `encryptedFields` config. */
+export function encryptField(value, config = {}) {
+  if (!config.sharedSalt) return value ? encrypt(value, config.searchable) : value;
+
+  if (value === null || value === undefined || value === '' || isPrismaNull(value)) return value;
+  if (!reviewEncryptionWritesEnabled()) return value;
+  return seal(config.json ? JSON.stringify(value) : String(value), REVIEW_SALT, crypto.randomBytes(IV_LENGTH));
+}
+
+/**
+ * Read a stored value, following its `encryptedFields` config. Readable review
+ * values are returned untouched without deriving a key. A value that cannot be
+ * decrypted is returned as stored, like decrypt() does.
+ */
+export function decryptField(value, config = {}) {
+  if (!config.sharedSalt) return value ? decrypt(value) : value;
+
+  if (!isReviewCiphertext(value)) return value;
+  const text = decrypt(value);
+  if (!config.json || text === value) return text;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return value;
+  }
+}
+
 // SHA-256 prefix identifying which secret a running service has loaded, without
 // exposing the secret itself. Used at startup (see instrumentation.js /
 // index.js) and by the rotation/verification scripts so an operator can
@@ -124,7 +206,10 @@ export function keyFingerprint(secret = ENCRYPTION_SECRET) {
   return crypto.createHash('sha256').update(secret).digest('hex').slice(0, 16);
 }
 
-// Fields that should be encrypted for each model, with searchable flag
+// Fields that should be encrypted for each model.
+//   searchable — deterministic ciphertext, so equality lookups work
+//   sharedSalt — review text: one fixed salt, fast to read in bulk (see above)
+//   json       — a Json column: serialised, encrypted, stored as a JSON string
 export const encryptedFields = {
   User: {
     email: { searchable: true },
@@ -138,6 +223,21 @@ export const encryptedFields = {
   },
   PlaidItem: {
     accessToken: { searchable: false },
+  },
+  PlaidTransaction: {
+    // Bank-sync review rows, Plaid and Enable Banking (#184). The last two can
+    // quote the merchant. rawJson is encrypted by hand in the sync workers.
+    name: { searchable: false, sharedSalt: true },
+    merchantName: { searchable: false, sharedSalt: true },
+    classificationReasoning: { searchable: false, sharedSalt: true },
+    processingError: { searchable: false, sharedSalt: true },
+  },
+  StagedImportRow: {
+    // Import review rows (#184). updateDiff holds old and new descriptions.
+    description: { searchable: false, sharedSalt: true },
+    details: { searchable: false, sharedSalt: true },
+    rawData: { searchable: false, sharedSalt: true, json: true },
+    updateDiff: { searchable: false, sharedSalt: true, json: true },
   },
   RecurringCharge: {
     // Human-readable merchant name for a detected subscription. Grouping/lookup

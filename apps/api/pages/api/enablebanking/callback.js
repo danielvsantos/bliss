@@ -31,6 +31,7 @@ import {
   lastFour,
 } from '../../../utils/enableBanking.js';
 import { ebAccountKey, EB_ITEM_PREFIX } from '@bliss/shared/enablebanking';
+import { describeError } from '@bliss/shared/log-safety';
 
 function redirect(res, query) {
   res.setHeader('Cache-Control', 'no-store');
@@ -81,7 +82,7 @@ export default withAuth(async function handler(req, res) {
     session = await eb.client.createSession(String(code));
   } catch (err) {
     Sentry.captureException(err);
-    console.error('[enablebanking/callback] session exchange failed:', err.message);
+    console.error('[enablebanking/callback] session exchange failed:', describeError(err));
     return redirect(res, { eb_error: 'exchange_failed' });
   }
 
@@ -170,7 +171,7 @@ export default withAuth(async function handler(req, res) {
     return redirect(res, { eb: 'map', connection: itemId });
   } catch (err) {
     Sentry.captureException(err);
-    console.error('[enablebanking/callback] persisting the session failed:', err.message);
+    console.error('[enablebanking/callback] persisting the session failed:', describeError(err));
     return redirect(res, { eb_error: 'exchange_failed' });
   }
 }, { optional: true });

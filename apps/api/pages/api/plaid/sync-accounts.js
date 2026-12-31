@@ -6,6 +6,7 @@ import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../prisma/prisma';
 import { produceEvent } from '../../../utils/produceEvent.js';
 import { withAuth } from '../../../utils/withAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
     // Rate Limit
@@ -37,7 +38,7 @@ export default withAuth(async function handler(req, res) {
         }
     } catch (error) {
         Sentry.captureException(error);
-        console.error('API Error:', error);
+        console.error('API Error:', describeError(error));
         res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
             error: 'Server Error',
             ...(process.env.NODE_ENV === 'development' && { details: error.message }),

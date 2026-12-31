@@ -1,4 +1,5 @@
 const path = require('path');
+const { describeError } = require('@bliss/shared/log-safety');
 require('dotenv').config({ path: path.resolve(__dirname, '../../../.env') });
 
 const app = require('./app');
@@ -89,7 +90,7 @@ const startServer = async () => {
         }
 
     } catch (error) {
-        logger.error('Failed to start the backend service:', error);
+        logger.error('Failed to start the backend service:', describeError(error));
         process.exit(1);
     }
 };
@@ -107,7 +108,7 @@ const gracefulShutdown = async () => {
         await Promise.allSettled(workers.map((w) => w.close()));
         logger.info('All workers closed.');
     } catch (err) {
-        logger.warn('Error closing workers during shutdown:', err.message);
+        logger.warn('Error closing workers during shutdown:', describeError(err));
     }
     // 2. Now safe to disconnect Redis (and the processing-status connection, #100)
     try {
@@ -115,7 +116,7 @@ const gracefulShutdown = async () => {
         await closeTwelveDataBudget();
         await disconnectRedis();
     } catch (err) {
-        logger.warn('Error disconnecting Redis during shutdown:', err.message);
+        logger.warn('Error disconnecting Redis during shutdown:', describeError(err));
     }
     process.exit(0);
 };
@@ -126,8 +127,8 @@ process.on('SIGINT', gracefulShutdown);
 // Catch stray socket/connection errors (e.g. Redis ECONNRESET during idle)
 // so they don't crash the process or go unnoticed.
 process.on('uncaughtException', (err) => {
-    logger.error('Uncaught exception:', err);
+    logger.error('Uncaught exception:', describeError(err));
 });
 process.on('unhandledRejection', (reason) => {
-    logger.error('Unhandled rejection:', reason);
+    logger.error('Unhandled rejection:', describeError(reason));
 });

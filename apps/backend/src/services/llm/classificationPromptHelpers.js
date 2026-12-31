@@ -21,6 +21,8 @@
  *       → returns categoryId=null for the explicit "ambiguous" fallback
  */
 
+const { SafeError } = require('@bliss/shared/log-safety');
+
 // ─── Sanitization ─────────────────────────────────────────────────────────────
 
 /**
@@ -205,14 +207,14 @@ Schema:
  */
 function validateClassificationResponse(parsed, categories) {
   if (!parsed || typeof parsed !== 'object') {
-    throw new Error(`Invalid LLM response structure: ${JSON.stringify(parsed)}`);
+    throw new SafeError(`Invalid LLM response structure`);
   }
 
   const rawId = parsed.categoryId;
   const rawConfidence = parsed.confidence;
 
   if (typeof rawConfidence !== 'number' || Number.isNaN(rawConfidence)) {
-    throw new Error(`Invalid LLM response — confidence must be a number: ${JSON.stringify(parsed)}`);
+    throw new SafeError(`Invalid LLM response — confidence must be a number`);
   }
 
   // Explicit FALLBACK path — model declared the transaction ambiguous.
@@ -228,17 +230,17 @@ function validateClassificationResponse(parsed, categories) {
 
   // Otherwise must be an integer matching the tenant's category list.
   if (rawId === undefined || rawId === '') {
-    throw new Error(`Invalid LLM response — missing categoryId: ${JSON.stringify(parsed)}`);
+    throw new SafeError(`Invalid LLM response — missing categoryId`);
   }
   const parsedId = Number(rawId);
   if (!Number.isInteger(parsedId)) {
-    throw new Error(`Invalid LLM response — categoryId must be integer or null: ${JSON.stringify(parsed)}`);
+    throw new SafeError(`Invalid LLM response — categoryId must be integer or null`);
   }
   const validCategory = categories.find((c) => c.id === parsedId);
   if (!validCategory) {
     // Surface as InvalidCategoryError so the adapter knows to attach a
     // CORRECTION feedback line on retry.
-    const err = new Error(`LLM returned categoryId ${parsedId} not in provided categories`);
+    const err = new SafeError(`LLM returned categoryId ${parsedId} not in provided categories`);
     err.invalidCategoryId = parsedId;
     throw err;
   }

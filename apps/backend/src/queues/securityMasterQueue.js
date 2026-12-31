@@ -2,6 +2,7 @@ const { Queue } = require('bullmq');
 const { getRedisConnection } = require('../utils/redis');
 const { trackQueue } = require('../utils/activityTracker');
 const logger = require('../utils/logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const SECURITY_MASTER_QUEUE_NAME = 'security-master';
 
@@ -30,7 +31,7 @@ const getSecurityMasterQueue = () => {
         trackQueue(securityMasterQueueInstance);
 
         securityMasterQueueInstance.on('error', (error) => {
-            logger.error('SecurityMaster queue error:', { error: error.message });
+            logger.error('SecurityMaster queue error:', { error: describeError(error) });
         });
     }
     return securityMasterQueueInstance;

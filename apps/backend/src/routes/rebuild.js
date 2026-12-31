@@ -36,6 +36,7 @@
  */
 
 const express = require('express');
+const { describeError } = require('@bliss/shared/log-safety');
 const router = express.Router();
 const logger = require('../utils/logger');
 const apiKeyAuth = require('../middleware/apiKeyAuth');
@@ -132,7 +133,7 @@ router.post('/trigger', apiKeyAuth, async (req, res) => {
         });
     } catch (error) {
         logger.error('[Rebuild] Failed to trigger rebuild', {
-            tenantId, scope, error: error.message, stack: error.stack,
+            tenantId, scope, error: describeError(error),
         });
         res.status(500).json({ error: 'Failed to trigger rebuild' });
     }
@@ -293,7 +294,7 @@ router.get('/status', apiKeyAuth, async (req, res) => {
         });
     } catch (error) {
         logger.error('[Rebuild] Failed to fetch rebuild status', {
-            tenantId, error: error.message, stack: error.stack,
+            tenantId, error: describeError(error),
         });
         res.status(500).json({ error: 'Failed to fetch rebuild status' });
     }

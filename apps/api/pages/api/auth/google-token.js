@@ -4,6 +4,7 @@ import * as Sentry from '@sentry/nextjs';
 import { findLiveSession, reauthenticate } from '../../../services/session.service.js';
 import { clearNextAuthCookies } from '../../../utils/cookieUtils.js';
 import { googleExchangeRejection } from '../../../utils/googleExchange.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:8080';
 
@@ -73,7 +74,7 @@ export default async function handler(req, res) {
     // Cookies are set; redirect to the frontend (no token in URL)
     return res.redirect(`${FRONTEND_URL}/auth/callback?isNew=${isNew}`);
   } catch (error) {
-    console.error('Google token exchange error:', error);
+    console.error('Google token exchange error:', describeError(error));
     Sentry.captureException(error);
     return res.redirect(`${FRONTEND_URL}/auth?error=oauth_failed`);
   }

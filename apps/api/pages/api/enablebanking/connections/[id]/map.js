@@ -30,6 +30,7 @@ import {
   notEnabled,
 } from '../../../../../utils/enableBanking.js';
 import { ebAccountKey } from '@bliss/shared/enablebanking';
+import { describeError } from '@bliss/shared/log-safety';
 
 class MapError extends Error {
   constructor(status, body) {
@@ -270,7 +271,7 @@ export default withAuth(async function handler(req, res) {
       });
     }
     Sentry.captureException(error);
-    console.error('[enablebanking/map] failed:', error.message);
+    console.error('[enablebanking/map] failed:', describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Failed to map accounts' });
   }
 });

@@ -3,6 +3,7 @@ import { rateLimiters } from '../../../utils/rateLimit.js';
 import { cors } from '../../../utils/cors.js';
 import * as Sentry from '@sentry/nextjs';
 import { withAuth } from '../../../utils/withAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3001';
 const BACKEND_API_KEY = process.env.INTERNAL_API_KEY;
@@ -45,8 +46,7 @@ export default withAuth(async function handler(req, res) {
     });
 
     if (!backendRes.ok) {
-      const errBody = await backendRes.text();
-      console.error(`Backend ticker search returned ${backendRes.status}: ${errBody}`);
+      console.error(`Backend ticker search returned ${backendRes.status}`);
       return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
         error: 'Failed to search tickers',
       });
@@ -56,7 +56,7 @@ export default withAuth(async function handler(req, res) {
     return res.status(StatusCodes.OK).json(results);
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Ticker search proxy error:', error.message);
+    console.error('Ticker search proxy error:', describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Server Error',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

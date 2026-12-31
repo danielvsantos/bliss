@@ -9,6 +9,7 @@ import { withAuth } from '../../../../utils/withAuth.js';
 import { bankTxLabel } from '@bliss/shared/bank-tx-label';
 import { resolveTagsByName } from '../../../../utils/tagUtils.js';
 import { requiresTicker, isValidTicker } from '@bliss/shared/portfolio';
+import { describeError } from '@bliss/shared/log-safety';
 // Hash-based dedup removed from single-promote — plaidProcessorWorker already
 // performed dedup at classification time. The externalId check (line ~176) is
 // sufficient for the promote path. This avoids a costly buildDuplicateHashSet
@@ -284,7 +285,7 @@ export default withAuth(async function handler(req, res) {
         });
       } catch (eventErr) {
         // Non-fatal — transaction is committed, event can be retried
-        console.error('Failed to produce TRANSACTIONS_IMPORTED event:', eventErr.message);
+        console.error('Failed to produce TRANSACTIONS_IMPORTED event:', describeError(eventErr));
         Sentry.captureException(eventErr);
       }
 
@@ -309,7 +310,7 @@ export default withAuth(async function handler(req, res) {
     });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Plaid transaction update error:', error);
+    console.error('Plaid transaction update error:', describeError(error));
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Server Error',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

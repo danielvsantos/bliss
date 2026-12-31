@@ -19,6 +19,7 @@ import { rateLimiters } from '../../../utils/rateLimit';
 import * as Sentry from '@sentry/nextjs';
 import prisma from '../../../prisma/prisma';
 import { withAuth } from '../../../utils/withAuth.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   // Rate limiting
@@ -90,7 +91,7 @@ export default withAuth(async function handler(req, res) {
     return res.status(StatusCodes.OK).json({ message: 'Access token rotated successfully' });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Rotate token error:', error);
+    console.error('Rotate token error:', describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Failed to rotate access token',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

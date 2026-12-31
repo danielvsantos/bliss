@@ -17,7 +17,7 @@
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '@prisma/client';
-import { encrypt } from '@bliss/shared/encryption';
+import { encrypt, encryptField, encryptedFields } from '@bliss/shared/encryption';
 
 const prisma = new PrismaClient();
 
@@ -63,8 +63,9 @@ export function buildFixturePlaidTransaction(plaidItemId, index) {
     plaidTransactionId: payload.transaction_id,
     amount: payload.amount,
     date: new Date(payload.date),
-    name: payload.name,
-    merchantName: payload.merchant_name,
+    // Raw client, no Prisma middleware: encrypt the review text here (#184).
+    name: encryptField(payload.name, encryptedFields.PlaidTransaction.name),
+    merchantName: encryptField(payload.merchant_name, encryptedFields.PlaidTransaction.merchantName),
     paymentChannel: payload.payment_channel,
     isoCurrencyCode: payload.iso_currency_code,
     pending: payload.pending,

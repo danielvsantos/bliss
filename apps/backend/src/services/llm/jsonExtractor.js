@@ -9,6 +9,8 @@
  * Gemini and OpenAI use native JSON mode and don't need this helper.
  */
 
+const { SafeError } = require('@bliss/shared/log-safety');
+
 /**
  * Extract a JSON value (object or array) from an arbitrary string.
  *
@@ -23,7 +25,7 @@
  */
 function extractJson(text) {
   if (typeof text !== 'string' || text.length === 0) {
-    throw new Error('Cannot extract JSON from empty or non-string input');
+    throw new SafeError('Cannot extract JSON from empty or non-string input');
   }
 
   // 1. Fenced block (```json or plain ```)
@@ -46,7 +48,7 @@ function extractJson(text) {
     return parseBareJson(candidate);
   }
 
-  throw new Error('No JSON object or array found in LLM response');
+  throw new SafeError('No JSON object or array found in LLM response');
 }
 
 /**
@@ -56,8 +58,9 @@ function extractJson(text) {
 function parseOrThrow(str, source) {
   try {
     return JSON.parse(str);
-  } catch (err) {
-    throw new Error(`Failed to parse JSON from ${source}: ${err.message}`);
+  } catch {
+    // JSON.parse errors quote their input, so the reason is dropped (#184).
+    throw new SafeError(`Failed to parse JSON from ${source}`);
   }
 }
 
@@ -112,7 +115,7 @@ function parseBareJson(text) {
     }
   }
 
-  throw new Error('Bare JSON appears unterminated (unbalanced braces/brackets)');
+  throw new SafeError('Bare JSON appears unterminated (unbalanced braces/brackets)');
 }
 
 module.exports = {

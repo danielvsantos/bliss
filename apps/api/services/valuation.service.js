@@ -2,6 +2,7 @@ import prisma from '../prisma/prisma.js';
 import { Decimal } from '@prisma/client/runtime/library';
 import axios from 'axios';
 import * as Sentry from '@sentry/nextjs';
+import { describeError, safeSymbol } from '@bliss/shared/log-safety';
 
 const backendApiUrl = process.env.BACKEND_URL || 'http://localhost:3001';
 const apiKey = process.env.INTERNAL_API_KEY;
@@ -57,7 +58,7 @@ async function calculateAssetCurrentValue(asset) {
         if (error.response?.status === 404) {
             // 404 is the backend's "no live price and no stored price" answer —
             // expected for unpriceable symbols (pre-IPO, delisted, MANUAL assets).
-            console.info(`[ValuationService] No price available for ${asset.symbol}; keeping stored value.`);
+            console.info(`[ValuationService] No price available for ${safeSymbol(asset.symbol)}; keeping stored value.`);
             Sentry.addBreadcrumb({
                 category: 'valuation',
                 level: 'info',
@@ -67,13 +68,10 @@ async function calculateAssetCurrentValue(asset) {
         } else if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
             // Timeouts are an expected result of the backend's provider throttle
             // on a cold cache: warn, no Sentry event.
-            console.warn(`[ValuationService] Price fetch for ${asset.symbol} timed out after ${PRICE_REQUEST_TIMEOUT_MS}ms; keeping stored value.`);
+            console.warn(`[ValuationService] Price fetch for ${safeSymbol(asset.symbol)} timed out after ${PRICE_REQUEST_TIMEOUT_MS}ms; keeping stored value.`);
         } else {
             // 5xx and network errors are real failures.
-            const detail = error.response
-                ? `HTTP ${error.response.status}`
-                : error.code || error.message || 'unknown error';
-            console.error(`[ValuationService] Failed to fetch price for ${asset.symbol} from ${backendApiUrl}. Error: ${detail}`);
+            console.error(`[ValuationService] Failed to fetch price for ${safeSymbol(asset.symbol)} from ${backendApiUrl}. Error: ${describeError(error)}`);
             Sentry.captureException(error, {
                 extra: {
                     message: `[ValuationService] Failed to fetch price for ${asset.symbol} from backend service.`,

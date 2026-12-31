@@ -8,6 +8,7 @@ import { PASSWORD_MIN_LENGTH } from '../../../utils/passwordPolicy.js';
 import { withAuth } from '../../../utils/withAuth.js';
 import { requireTrustedOrigin } from '../../../utils/trustedOrigin.js';
 import { revokeAllAndRestart } from '../../../services/session.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   // Apply rate limiting
@@ -89,7 +90,7 @@ export default withAuth(async function handler(req, res) {
     return;
 
   } catch (error) {
-    console.error('Change password error:', error);
+    console.error('Change password error:', describeError(error));
     Sentry.captureException(error);
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Failed to change password',

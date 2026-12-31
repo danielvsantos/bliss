@@ -2,6 +2,7 @@ const { getRedisConnection } = require('../utils/redis');
 const logger = require('../utils/logger');
 const { dropEntry } = require('../utils/activityTracker');
 const { v4: uuidv4 } = require('uuid');
+const { describeError } = require('@bliss/shared/log-safety');
 
 /** BullMQ states of a job that has not started yet, so can still be replaced. */
 const PENDING_STATES = new Set(['delayed', 'waiting', 'prioritized', 'waiting-children']);
@@ -137,7 +138,7 @@ async function scheduleDebouncedJob(queue, jobName, jobData, aggregationKey, del
             try {
                 existingJob = JSON.parse(existingJobString);
             } catch (e) {
-                logger.error(`Failed to parse existing debounced job from Redis for key ${redisKey}.`, { error: e.message, value: existingJobString });
+                logger.error(`Failed to parse existing debounced job from Redis for key ${redisKey}.`, { error: describeError(e) });
             }
         }
 
@@ -161,7 +162,7 @@ async function scheduleDebouncedJob(queue, jobName, jobData, aggregationKey, del
                 } catch (e) {
                     // It became active between the two calls; merging its scope
                     // into the new job only adds work, so carry on.
-                    logger.warn(`[Debounce] Could not remove job ${existingJob.jobId}, it may have already run.`, { error: e.message });
+                    logger.warn(`[Debounce] Could not remove job ${existingJob.jobId}, it may have already run.`, { error: describeError(e) });
                 }
             } else if (job) {
                 logger.info(`[Debounce] Job ${existingJob.jobId} for ${jobName} already ${state}; scheduling a new one.`);
@@ -219,8 +220,7 @@ async function scheduleDebouncedJob(queue, jobName, jobData, aggregationKey, del
     } catch (error) {
         logger.error(`[Debounce] Error in scheduleDebouncedJob for ${jobName}.`, {
             tenantId,
-            error: error.message,
-            stack: error.stack,
+            error: describeError(error),
         });
     }
 }

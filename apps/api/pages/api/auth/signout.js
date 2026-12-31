@@ -7,6 +7,7 @@ import { addToDenylist } from '../../../utils/denylist.js';
 import { requireTrustedOrigin } from '../../../utils/trustedOrigin.js';
 import { revokeSession } from '../../../services/session.service.js';
 import { clearNextAuthCookies } from '../../../utils/cookieUtils.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default async function handler(req, res) {
   // Apply rate limiting
@@ -53,7 +54,7 @@ export default async function handler(req, res) {
     res.status(StatusCodes.OK).json({ message: 'Signed out successfully' });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Signout error:', error);
+    console.error('Signout error:', describeError(error));
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
       error: 'Sign out failed',
       ...(process.env.NODE_ENV === 'development' && { details: error.message }),

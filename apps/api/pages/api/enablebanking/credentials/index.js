@@ -28,6 +28,7 @@ import {
   removeCredentials,
   saveCredentials,
 } from '../../../../services/enableBankingCredentials.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 export const config = { api: { bodyParser: { sizeLimit: '32kb' } } };
 
@@ -62,7 +63,7 @@ export default withAuth(async function handler(req, res) {
     if (error instanceof CredentialError) return res.status(error.status).json(error.body);
     // Never pass the request as context: its body carries the private key.
     Sentry.captureException(error);
-    console.error('[enablebanking/credentials] failed:', error.message);
+    console.error('[enablebanking/credentials] failed:', describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Server Error' });
   }
 }, { requireRole: 'admin' });

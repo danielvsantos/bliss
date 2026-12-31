@@ -5,6 +5,8 @@ import { rateLimiters } from '../../../../utils/rateLimit.js';
 import * as Sentry from '@sentry/nextjs';
 import { withAuth } from '../../../../utils/withAuth.js';
 import { bankTxLabel } from '@bliss/shared/bank-tx-label';
+import { groupIdsByText } from '../../../../utils/reviewText.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3001';
 const BACKEND_API_KEY = process.env.INTERNAL_API_KEY;
@@ -222,15 +224,29 @@ export default withAuth(async function handler(req, res) {
             promoted++;
         }
 
+        // `name` is encrypted, so rows are matched here, not in SQL (#184): read
+        // the rows a seed can touch once, group their ids by exact text, then
+        // run the same three queries per seed on those ids.
+        const candidates = seeds.length === 0 ? [] : await prisma.plaidTransaction.findMany({
+            where: {
+                plaidItemId: { in: tenantPlaidItemIds },
+                OR: [{ promotionStatus: { in: ['CLASSIFIED', 'PROMOTED'] } }, { seedHeld: true }],
+            },
+            select: { id: true, name: true },
+        });
+        const idsByName = groupIdsByText(candidates, 'name');
+
         // ── Process each seed ──────────────────────────────────────────────────
-        for (const seed of seeds) {
+        for (const [seedIndex, seed] of seeds.entries()) {
             const { description, rawName, confirmedCategoryId } = seed;
 
             if (!description || !confirmedCategoryId) continue;
             if (!validCategoryIdSet.has(confirmedCategoryId)) continue;
 
             const matchName = rawName || description;
-            console.log(`[confirm-seeds] Seed: description="${description}" rawName="${rawName}" matchName="${matchName}" categoryId=${confirmedCategoryId}`);
+            const matchIds = idsByName.get(matchName) ?? [];
+            const seedLabel = `seed ${seedIndex + 1}/${seeds.length}`;
+            console.log(`[confirm-seeds] ${seedLabel}: ${matchIds.length} matching row(s), categoryId=${confirmedCategoryId}`);
 
             // 1. Fire recordFeedback to update Tier 1 in-memory cache + vector index
             //    Fire-and-forget: don't block promotion on embedding generation
@@ -245,13 +261,13 @@ export default withAuth(async function handler(req, res) {
                     categoryId: confirmedCategoryId,
                     tenantId: user.tenantId,
                 }),
-            }).catch(err => console.error(`[confirm-seeds] Feedback failed for "${description}": ${err.message}`));
+            }).catch(err => console.error(`[confirm-seeds] Feedback failed for ${seedLabel} (tenant ${user.tenantId}): ${describeError(err)}`));
 
             // 2a. Find CLASSIFIED rows for this description → promote them
             const classifiedTxs = await prisma.plaidTransaction.findMany({
                 where: {
                     plaidItemId: { in: tenantPlaidItemIds },
-                    name: matchName,
+                    id: { in: matchIds },
                     promotionStatus: 'CLASSIFIED',
                 },
                 select: {
@@ -261,7 +277,7 @@ export default withAuth(async function handler(req, res) {
                 },
             });
 
-            console.log(`[confirm-seeds]   → ${classifiedTxs.length} CLASSIFIED row(s) for "${matchName}"`);
+            console.log(`[confirm-seeds]   → ${classifiedTxs.length} CLASSIFIED row(s) for ${seedLabel}`);
             await Promise.all(classifiedTxs.map(plaidTx => promotePlaidTx(plaidTx, confirmedCategoryId)));
             confirmed += classifiedTxs.length;
 
@@ -270,7 +286,7 @@ export default withAuth(async function handler(req, res) {
             const heldTxs = await prisma.plaidTransaction.findMany({
                 where: {
                     plaidItemId: { in: tenantPlaidItemIds },
-                    name: matchName,
+                    id: { in: matchIds },
                     seedHeld: true,
                 },
                 select: {
@@ -281,7 +297,7 @@ export default withAuth(async function handler(req, res) {
             });
 
             if (heldTxs.length > 0) {
-                console.log(`[confirm-seeds]   → ${heldTxs.length} seedHeld row(s) to promote for "${matchName}"`);
+                console.log(`[confirm-seeds]   → ${heldTxs.length} seedHeld row(s) to promote for ${seedLabel}`);
                 await Promise.all(heldTxs.map(plaidTx => promotePlaidTx(plaidTx, confirmedCategoryId)));
                 confirmed += heldTxs.length;
             }
@@ -291,7 +307,7 @@ export default withAuth(async function handler(req, res) {
             const alreadyPromotedTxs = await prisma.plaidTransaction.findMany({
                 where: {
                     plaidItemId: { in: tenantPlaidItemIds },
-                    name: matchName,
+                    id: { in: matchIds },
                     promotionStatus: 'PROMOTED',
                 },
                 select: { id: true, matchedTransactionId: true },
@@ -315,7 +331,7 @@ export default withAuth(async function handler(req, res) {
                         aiConfidence: 1.0,
                     },
                 });
-                console.log(`[confirm-seeds]   → corrected ${alreadyPromotedTxs.length} already-PROMOTED row(s) for "${matchName}"`);
+                console.log(`[confirm-seeds]   → corrected ${alreadyPromotedTxs.length} already-PROMOTED row(s) for ${seedLabel}`);
             }
         }
 
@@ -349,13 +365,13 @@ export default withAuth(async function handler(req, res) {
                     dateScope: { year: promotedMinYear, month: promotedMinMonth },
                     source: 'PLAID_SEED_CONFIRM',
                 }),
-            }).catch(err => console.error(`[confirm-seeds] TRANSACTIONS_IMPORTED event failed: ${err.message}`));
+            }).catch(err => console.error(`[confirm-seeds] TRANSACTIONS_IMPORTED event failed: ${describeError(err)}`));
         }
 
         return res.status(StatusCodes.OK).json({ confirmed, promoted });
     } catch (error) {
         Sentry.captureException(error);
-        console.error('Plaid confirm-seeds error:', error);
+        console.error('Plaid confirm-seeds error:', describeError(error));
         return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
             error: 'Server Error',
             ...(process.env.NODE_ENV === 'development' && { details: error.message }),

@@ -3,6 +3,7 @@ const logger = require('../utils/logger');
 const { Decimal } = require('@prisma/client/runtime/library');
 const { normalizeEtfComposition } = require('@bliss/shared/portfolio');
 const { US_MICS } = require('@bliss/shared/etoro');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 /**
  * SecurityMaster service — CRUD operations and fundamental data computation.
@@ -89,7 +90,7 @@ async function upsertFromProfile(symbol, profileData) {
         create: { symbol, ...data },
         update: data,
     });
-    logger.info(`[SecurityMaster] Upserted profile for ${symbol} (exchange=${exchange})`);
+    logger.info(`[SecurityMaster] Upserted profile for ${safeSymbol(symbol)} (exchange=${exchange})`);
 }
 
 /**
@@ -274,7 +275,7 @@ async function upsertFundamentals(symbol, { earnings, dividends, quote, isEtf = 
             // this slice underpins trailing-EPS so guarantee it locally.
             .sort((a, b) => new Date(b.date) - new Date(a.date));
 
-        logger.info(`[SecurityMaster] ${symbol}: ${earnings.earnings.length} earnings records, ${withActual.length} with actual EPS (within 24h grace window)`);
+        logger.info(`[SecurityMaster] ${safeSymbol(symbol)}: ${earnings.earnings.length} earnings records, ${withActual.length} with actual EPS (within 24h grace window)`);
 
         const last4 = withActual.slice(0, 4);
         if (last4.length > 0) {
@@ -300,7 +301,7 @@ async function upsertFundamentals(symbol, { earnings, dividends, quote, isEtf = 
                 quoteCurrency: quote?.currency || null,
             });
             if (!data.earningsTrusted && last4.length === 4 && peRatio != null) {
-                logger.warn(`[SecurityMaster] ${symbol}: earnings marked untrusted`, {
+                logger.warn(`[SecurityMaster] ${safeSymbol(symbol)}: earnings marked untrusted`, {
                     epsActual: last4.map(e => e.epsActual),
                     peRatio: Number(peRatio),
                     earningsCurrency: earnings.meta?.currency || null,
@@ -308,12 +309,12 @@ async function upsertFundamentals(symbol, { earnings, dividends, quote, isEtf = 
                 });
             }
         } else {
-            logger.warn(`[SecurityMaster] ${symbol}: no past earnings with actual EPS — preserving previous values, marking earnings untrusted`);
+            logger.warn(`[SecurityMaster] ${safeSymbol(symbol)}: no past earnings with actual EPS — preserving previous values, marking earnings untrusted`);
         }
     } else {
         // ETFs never fetch /earnings (meaningless EPS for funds) — expected, not a warning.
         if (!isEtf) {
-            logger.warn(`[SecurityMaster] ${symbol}: no earnings data available — preserving previous values, marking earnings untrusted`);
+            logger.warn(`[SecurityMaster] ${safeSymbol(symbol)}: no earnings data available — preserving previous values, marking earnings untrusted`);
         }
     }
 
@@ -349,7 +350,7 @@ async function upsertFundamentals(symbol, { earnings, dividends, quote, isEtf = 
 
         data.dividendTrusted = isDividendTrustworthy({ rawDividends, recentDividends, currentPrice });
     } else {
-        logger.warn(`[SecurityMaster] ${symbol}: no dividend data available — preserving previous values, marking dividends untrusted`);
+        logger.warn(`[SecurityMaster] ${safeSymbol(symbol)}: no dividend data available — preserving previous values, marking dividends untrusted`);
     }
 
     // --- Quote-derived fields ---
@@ -366,9 +367,9 @@ async function upsertFundamentals(symbol, { earnings, dividends, quote, isEtf = 
             create: { symbol, ...data },
             update: data,
         });
-        logger.info(`[SecurityMaster] Upserted fundamentals for ${symbol} (earningsTrusted=${data.earningsTrusted}, dividendTrusted=${data.dividendTrusted})`);
+        logger.info(`[SecurityMaster] Upserted fundamentals for ${safeSymbol(symbol)} (earningsTrusted=${data.earningsTrusted}, dividendTrusted=${data.dividendTrusted})`);
     } catch (error) {
-        logger.error(`[SecurityMaster] Error upserting fundamentals for ${symbol}`, { error: error.message });
+        logger.error(`[SecurityMaster] Error upserting fundamentals for ${safeSymbol(symbol)}`, { error: describeError(error) });
     }
 }
 

@@ -1,5 +1,6 @@
 import * as Sentry from '@sentry/nextjs';
 import { fetchWithTimeout } from './fetchWithTimeout.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:3001';
 const BACKEND_API_KEY = process.env.INTERNAL_API_KEY;
@@ -46,7 +47,7 @@ export async function produceEvent(event) {
         let body = '';
         try { body = await response.text(); } catch (_) {}
         const message = `[produceEvent] Backend returned ${response.status} for ${event.type}: ${body}`;
-        console.error(message);
+        console.error(`[produceEvent] Backend returned ${response.status} for ${event.type}`);
         Sentry.captureMessage(message, {
           level: 'error',
           extra: { eventType: event.type, backendUrl: BACKEND_URL, status: response.status, body },
@@ -61,9 +62,9 @@ export async function produceEvent(event) {
     } catch (error) {
       // Network-level failure (ECONNREFUSED, DNS failure, AbortError from timeout, etc.)
       if (attempt < MAX_RETRIES - 1) {
-        console.warn(`[produceEvent] Attempt ${attempt + 1}/${MAX_RETRIES} failed for ${event.type}: ${error.message}, retrying...`);
+        console.warn(`[produceEvent] Attempt ${attempt + 1}/${MAX_RETRIES} failed for ${event.type}: ${describeError(error)}, retrying...`);
       } else {
-        console.error(`[produceEvent] All ${MAX_RETRIES} attempts failed for ${event.type}: ${error.message}`);
+        console.error(`[produceEvent] All ${MAX_RETRIES} attempts failed for ${event.type}: ${describeError(error)}`);
         Sentry.captureException(error, {
           extra: { eventType: event.type, backendUrl: BACKEND_URL, attempt },
         });

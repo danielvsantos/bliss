@@ -1,4 +1,5 @@
 const express = require('express');
+const { describeError } = require('@bliss/shared/log-safety');
 const router = express.Router();
 const apiKeyAuth = require('../middleware/apiKeyAuth');
 const categorizationService = require('../services/categorizationService');
@@ -37,13 +38,13 @@ router.post('/regenerate-embedding', apiKeyAuth, async (req, res) => {
         await categorizationService.upsertGlobalEmbedding(description.trim(), defaultCategoryCode, embedding);
 
         logger.info(
-            `[admin/regenerate-embedding] Regenerated embedding for "${description.substring(0, 60)}" → ${defaultCategoryCode}`
+            `[admin/regenerate-embedding] Regenerated embedding for category code ${defaultCategoryCode}`
         );
 
         return res.status(200).json({ ok: true });
     } catch (error) {
         logger.error(
-            `[admin/regenerate-embedding] Failed for "${description.substring(0, 60)}": ${error.message}`
+            `[admin/regenerate-embedding] Failed for category code ${defaultCategoryCode}: ${describeError(error)}`
         );
         return res.status(500).json({ error: 'Failed to regenerate embedding' });
     }

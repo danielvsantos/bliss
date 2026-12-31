@@ -1,4 +1,5 @@
 const express = require('express');
+const { describeError } = require('@bliss/shared/log-safety');
 const router = express.Router();
 const apiKeyAuth = require('../middleware/apiKeyAuth');
 const geminiService = require('../services/llm');
@@ -58,13 +59,12 @@ router.get('/', apiKeyAuth, async (req, res) => {
     }));
 
     logger.info(
-      `Vector similarity search for "${description.substring(0, 50)}" ` +
-      `(tenant ${tenantId}): ${formatted.length} results`
+      `Vector similarity search (tenant ${tenantId}): ${formatted.length} results`
     );
 
     res.status(200).json(formatted);
   } catch (error) {
-    logger.error(`Similar search failed for "${description}": ${error.message}`);
+    logger.error(`Similar search failed (tenant ${tenantId}): ${describeError(error)}`);
     res.status(500).json({ error: 'Failed to perform similarity search' });
   }
 });

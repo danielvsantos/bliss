@@ -28,6 +28,7 @@ import {
   suggestAccountId,
 } from '../../../../utils/enableBanking.js';
 import { syncCutoffDate, syncDateFrom, isoDate } from '@bliss/shared/enablebanking';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default withAuth(async function handler(req, res) {
   await applyRateLimit(req, res);
@@ -58,7 +59,7 @@ export default withAuth(async function handler(req, res) {
     return handleGet(req, res, item, { paused: !eb && item.status !== 'REVOKED' });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('[enablebanking/connections] failed:', error.message);
+    console.error('[enablebanking/connections] failed:', describeError(error));
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Server Error' });
   }
 });
@@ -137,7 +138,7 @@ async function handleDelete(req, res, item, client) {
     await client.deleteSession(item.accessToken);
   } catch (err) {
     // Best effort: an already-expired or unknown session must not block the disconnect.
-    if (err?.status !== 404) console.warn('[enablebanking/disconnect] DELETE /sessions failed:', err.message);
+    if (err?.status !== 404) console.warn('[enablebanking/disconnect] DELETE /sessions failed:', describeError(err));
   }
   await prisma.plaidItem.update({ where: { id: item.id }, data: { status: 'REVOKED', errorCode: null } });
   return res.status(StatusCodes.NO_CONTENT).end();

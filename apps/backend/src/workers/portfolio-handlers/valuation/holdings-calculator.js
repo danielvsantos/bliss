@@ -2,6 +2,7 @@ const { Decimal } = require('@prisma/client/runtime/library');
 const prisma = require('../../../../prisma/prisma.js');
 const logger = require('../../../utils/logger');
 const { normalizeTransaction } = require('../../../utils/transactionNormalizer');
+const { safeSymbol } = require('@bliss/shared/log-safety');
 
 /**
  * Determines if an investment transaction is a 'BUY' or 'SELL' based on cash flow.
@@ -126,7 +127,7 @@ const createIncrementalHoldingsCalculator = async (tenantId, asset, currencyRate
 
                 // If the quantity to sell is still zero after normalization, skip this transaction
                 if (soldQuantity.isZero()) {
-                    logger.warn(`[HoldingsCalc] Skipping SELL transaction with zero quantity for ${asset.symbol}`, { 
+                    logger.warn(`[HoldingsCalc] Skipping SELL transaction with zero quantity for ${safeSymbol(asset.symbol)}`, { 
                         assetId: asset.id, 
                         txId: tx.id,
                         runningQuantity: runningQuantity.toString()
@@ -136,7 +137,7 @@ const createIncrementalHoldingsCalculator = async (tenantId, asset, currencyRate
 
                 // Validate we have something to sell
                 if (runningQuantity.isZero()) {
-                    logger.warn(`[HoldingsCalc] Sell transaction for ${asset.symbol} with zero quantity held.`, { 
+                    logger.warn(`[HoldingsCalc] Sell transaction for ${safeSymbol(asset.symbol)} with zero quantity held.`, { 
                         assetId: asset.id, 
                         txId: tx.id 
                     });

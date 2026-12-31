@@ -233,7 +233,7 @@ describe('debounceService — scheduleDebouncedJob()', () => {
       expect.stringContaining('Error in scheduleDebouncedJob'),
       expect.objectContaining({
         tenantId: 'tenant-1',
-        error: 'Redis connection lost',
+        error: expect.objectContaining({ name: 'Error' }),
       })
     );
   });

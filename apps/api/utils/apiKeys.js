@@ -3,6 +3,7 @@ import prisma from '../prisma/prisma.js';
 import { timingSafeCompare } from './timingSafeCompare.js';
 import { clientIp } from './clientIp.js';
 import { TOKEN_PREFIX, redactIntegrationTokens } from './integrationPolicy.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 /**
  * Integration API keys (#84).
@@ -177,7 +178,7 @@ export function touchLastUsed(apiKey, ip, now = new Date()) {
       data: { lastUsedAt: now, lastUsedIp: ip ? String(ip).slice(0, 64) : null },
     }))
     .catch((err) => {
-      console.warn('apiKeys: lastUsedAt update failed', { apiKeyId: apiKey.id, message: redactIntegrationTokens(err?.message) });
+      console.warn('apiKeys: lastUsedAt update failed', { apiKeyId: apiKey.id, message: describeError(err) });
     });
 }
 

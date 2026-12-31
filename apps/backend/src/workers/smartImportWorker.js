@@ -7,8 +7,11 @@ const { createStorageAdapter } = require('@bliss/shared/storage');
 const prisma = require('../../prisma/prisma');
 const logger = require('../utils/logger');
 const { getRedisConnection } = require('../utils/redis');
-const { SMART_IMPORT_QUEUE_NAME } = require('../queues/smartImportQueue');
+const { SMART_IMPORT_QUEUE_NAME, getSmartImportQueue } = require('../queues/smartImportQueue');
+const { sweepFinishedImports } = require('../services/stagedImportCleanup');
+const { stagedImportErrorDetails } = require('../utils/stagedImportError');
 const { reportWorkerFailure } = require('../utils/workerFailureReporter');
+const { loadPLimit } = require('../utils/loadPLimit');
 const { trackWorker } = require('../utils/activityTracker');
 const { parseFile } = require('../services/adapterEngine');
 const twelveDataService = require('../services/twelveDataService');
@@ -29,8 +32,10 @@ const {
     PHASE2_CONCURRENCY,
     MANDATORY_ENRICHMENT_HINTS,
 } = require('../config/classificationConfig');
+const { SafeError, describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 const ROW_BATCH_SIZE = 20;
+const CLEANUP_JOB_NAME = 'cleanup-staged-rows';
 const INVESTMENT_HINTS = new Set(MANDATORY_ENRICHMENT_HINTS);
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -283,12 +288,11 @@ const processSmartImportJob = async (job) => {
     try {
         storage = createStorageAdapter();
     } catch (error) {
-        logger.error('Failed to initialize storage adapter for Smart Import Worker:', error);
-        throw new Error('Storage service is not configured.');
+        logger.error('Failed to initialize storage adapter for Smart Import Worker:', describeError(error));
+        throw new SafeError('Storage service is not configured.');
     }
 
-    // p-limit is ESM-only; dynamic import works inside async CJS functions
-    const { default: pLimit } = await import('p-limit');
+    const pLimit = await loadPLimit();
 
     const tenant = await prisma.tenant.findUnique({
         where: { id: tenantId },
@@ -312,7 +316,7 @@ const processSmartImportJob = async (job) => {
 
         // ── Step 2: Load adapter from DB ──────────────────────────────────────────
         const adapter = await prisma.importAdapter.findUnique({ where: { id: adapterId } });
-        if (!adapter) throw new Error(`Adapter ${adapterId} not found`);
+        if (!adapter) throw new SafeError(`Adapter ${adapterId} not found`);
 
         // ── Step 3: Parse file using adapter engine ───────────────────────────────
         const fileContent = fileType === 'csv'
@@ -589,8 +593,7 @@ const processSmartImportJob = async (job) => {
                     if (i === 0) {
                         const isoDate = row.date instanceof Date ? row.date.toISOString() : new Date(row.date).toISOString();
                         logger.info(
-                            `Native dedup — CSV row 0: date=${isoDate}, desc="${(row.description || '').substring(0, 30)}", ` +
-                            `amount=${String(parseFloat(amount) || 0)}, accountId=${resolvedAccountId}, ` +
+                            `Native dedup — CSV row 0: date=${isoDate}, accountId=${resolvedAccountId}, ` +
                             `hash=${nativeHash.substring(0, 12)}..., hashSetSize=${acctHashSet.size}, match=${acctHashSet.has(nativeHash)}`
                         );
                     }
@@ -652,7 +655,7 @@ const processSmartImportJob = async (job) => {
         const phase1Denom = Math.max(1, Math.min(sortedDescAi.length, TOP_N_SEEDS));
         let phase1Done = 0;
 
-        for (const [normalizedName, entries] of sortedDescAi) {
+        for (const [, entries] of sortedDescAi) {
             if (seedCount >= TOP_N_SEEDS) break;
 
             const rep = entries[0];
@@ -683,7 +686,7 @@ const processSmartImportJob = async (job) => {
                     seedCount++;
                 }
             } catch (classifyError) {
-                logger.warn(`Phase 1 classify failed for "${normalizedName}": ${classifyError.message}`);
+                logger.warn(`Phase 1 classify failed for import ${stagedImportId}, row ${rep.rowData.rowNumber} (${entries.length} row(s)): ${describeError(classifyError)}`);
                 // Leave rowData.classificationSource = null — user will classify manually
             }
 
@@ -745,7 +748,7 @@ const processSmartImportJob = async (job) => {
                         classifiedCount++;
                     } catch (classifyError) {
                         logger.warn(
-                            `Phase 2 classify failed for "${entry.description}": ${classifyError.message}`
+                            `Phase 2 classify failed for import ${stagedImportId}, row ${entry.rowData.rowNumber}: ${describeError(classifyError)}`
                         );
                         // rowData stays with no category — user must manually assign
                     }
@@ -803,7 +806,7 @@ const processSmartImportJob = async (job) => {
                         if (cryptoCandidates.length === 0) return;
                         const best = cryptoCandidates[0];
                         logger.info(
-                            `[SmartImport] Resolved crypto "${ticker}" → base symbol "${best.symbol}" ` +
+                            `[SmartImport] Resolved crypto "${ticker}" → base symbol "${safeSymbol(best.symbol)}" ` +
                             `(${cryptoCandidates.length} candidate(s))`
                         );
                         for (const rowData of rows) {
@@ -850,7 +853,7 @@ const processSmartImportJob = async (job) => {
                             logger.info(
                                 `[SmartImport] Resolved "${ticker}" via Twelve Data: ` +
                                 `exchange=${exchange}, assetCurrency=${assetCurrency}, isin=${isin} ` +
-                                `(${candidates.length} candidate(s), picked "${best.symbol}" on ${best.exchange})`
+                                `(${candidates.length} candidate(s), picked "${safeSymbol(best.symbol)}" on ${best.exchange})`
                             );
 
                             // Fire-and-forget: populate SecurityMaster cache for future lookups
@@ -861,7 +864,7 @@ const processSmartImportJob = async (job) => {
                                     profile.knownMicCode = exchange;
                                 }
                                 securityMasterService.upsertFromProfile(ticker, profile).catch(err => {
-                                    logger.error(`[SmartImport] Failed to cache profile for ${ticker}`, { error: err.message });
+                                    logger.error(`[SmartImport] Failed to cache profile for ${ticker}`, { error: describeError(err) });
                                 });
                             }
                         }
@@ -873,7 +876,7 @@ const processSmartImportJob = async (job) => {
                         }
                     }
                 } catch (tickerErr) {
-                    logger.warn(`[SmartImport] Ticker resolution failed for "${ticker}": ${tickerErr.message}`);
+                    logger.warn(`[SmartImport] Ticker resolution failed for "${ticker}": ${describeError(tickerErr)}`);
                 }
             };
 
@@ -938,7 +941,7 @@ const processSmartImportJob = async (job) => {
                     logger.warn(`Storage delete attempt 1 failed, retrying in 2s: ${fileStorageKey}`);
                     await new Promise(r => setTimeout(r, 2000));
                 } else {
-                    logger.warn({ key: fileStorageKey, tenantId, importId: stagedImportId, error: e.message },
+                    logger.warn({ key: fileStorageKey, tenantId, importId: stagedImportId, error: describeError(e) },
                         `Storage file cleanup failed after 2 attempts`);
                 }
             }
@@ -956,13 +959,13 @@ const processSmartImportJob = async (job) => {
         try {
             await prisma.stagedImport.update({
                 where: { id: stagedImportId },
-                data: { status: 'ERROR', errorDetails: { message: error.message } },
+                data: { status: 'ERROR', errorDetails: stagedImportErrorDetails(error) },
             });
         } catch (updateErr) {
-            logger.error(`Failed to update StagedImport ${stagedImportId} to ERROR: ${updateErr.message}`);
+            logger.error(`Failed to update StagedImport ${stagedImportId} to ERROR: ${describeError(updateErr)}`);
         }
 
-        logger.error(`Smart import job failed for ${stagedImportId}: ${error.message}`);
+        logger.error(`Smart import job failed for ${stagedImportId}: ${describeError(error)}`);
         throw error;
     } finally {
         // Cleanup temp file only — GCS file preserved for retries on failure
@@ -974,19 +977,44 @@ const processSmartImportJob = async (job) => {
 // WORKER STARTUP
 // ═══════════════════════════════════════════════════════════════════════════════
 
+/** Routes a job by name: commit, row cleanup, or file processing. */
+const dispatchJob = async (job) => {
+    if (job.name === 'commit-smart-import') {
+        // Lazy-require commitWorker to avoid circular dependency at module load time
+        const { processCommitJob } = require('./commitWorker');
+        return processCommitJob(job);
+    }
+    if (job.name === CLEANUP_JOB_NAME) {
+        return sweepFinishedImports();
+    }
+    return processSmartImportJob(job);
+};
+
+/**
+ * Row cleanup of finished imports (#184): daily at 02:00 UTC, and once now, so
+ * the 30 days of imports finished before the upgrade start on the first run.
+ * The start-up job retries for a few minutes: on a fresh deploy the API may
+ * still be applying the migration.
+ */
+async function registerCleanupSchedule() {
+    const queue = getSmartImportQueue();
+    await queue.upsertJobScheduler(
+        CLEANUP_JOB_NAME,
+        { pattern: '0 2 * * *', tz: 'UTC' },
+        { name: CLEANUP_JOB_NAME, data: {} },
+    );
+    await queue.add(CLEANUP_JOB_NAME, {}, {
+        jobId: `${CLEANUP_JOB_NAME}-startup`,
+        attempts: 6,
+        backoff: { type: 'exponential', delay: 10_000 },
+        // Kept jobs would block the next start-up run (same jobId).
+        removeOnComplete: true,
+        removeOnFail: true,
+    });
+}
+
 const startSmartImportWorker = () => {
     logger.info('Starting Smart Import Worker...');
-
-    // Lazy-require commitWorker to avoid circular dependency at module load time
-    const { processCommitJob } = require('./commitWorker');
-
-    // Dispatcher routes by job name: commit vs. processing
-    const dispatchJob = async (job) => {
-        if (job.name === 'commit-smart-import') {
-            return processCommitJob(job);
-        }
-        return processSmartImportJob(job);
-    };
 
     const worker = new Worker(SMART_IMPORT_QUEUE_NAME, withTwelveDataPriority(PRIORITIES.INTERACTIVE, dispatchJob), {
         connection: getRedisConnection(),
@@ -1022,6 +1050,10 @@ const startSmartImportWorker = () => {
     // Processing status (#100): running / progress / completed / final failure.
     trackWorker(worker, SMART_IMPORT_QUEUE_NAME);
 
+    registerCleanupSchedule().catch((error) => {
+        logger.error('Failed to schedule the staged import cleanup', { error: describeError(error) });
+    });
+
     // Return worker reference so index.js can close it before disconnecting Redis
     return worker;
 };
@@ -1030,6 +1062,8 @@ module.exports = {
     startSmartImportWorker,
     computeTransactionHash,
     // Exported for testing
+    processSmartImportJob,
+    dispatchJob,
     applyClassificationToRowData,
     applyNativeInvestmentCheck,
     applyDuplicateStatus,

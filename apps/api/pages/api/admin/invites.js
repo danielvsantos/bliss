@@ -29,6 +29,7 @@ import {
   InviteNotFoundError,
   NOTE_MAX_LENGTH,
 } from '../../../services/signupInvite.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 // Same format check as signup.js, applied after normalization.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -123,7 +124,7 @@ export default async function handler(req, res) {
     }
   } catch (error) {
     // Never log the request (it may carry an email): message only.
-    console.error('admin/invites error:', error?.message);
+    console.error('admin/invites error:', describeError(error));
     Sentry.captureException(error);
     return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Internal server error' });
   }

@@ -9,6 +9,7 @@ const { reportWorkerFailure } = require('../utils/workerFailureReporter');
 const { trackWorker, startInlineActivity } = require('../utils/activityTracker');
 const { withTwelveDataPriority } = require('../utils/twelveDataContext');
 const { PRIORITIES } = require('../config/twelveDataCredits');
+const { describeError } = require('@bliss/shared/log-safety');
 
 /**
  * Processes insight generation jobs across 4 tiers.
@@ -28,7 +29,7 @@ const processInsightJob = async (job) => {
   const { name, data } = job;
   const startTime = Date.now();
 
-  logger.info(`Starting insight job: ${name}`, { jobId: job.id, data });
+  logger.info(`Starting insight job: ${name}`, { jobId: job.id, tenantId: data?.tenantId, fields: Object.keys(data || {}) });
 
   try {
     switch (name) {
@@ -91,7 +92,7 @@ const processInsightJob = async (job) => {
             errors++;
             logger.error('Failed to generate insights for tenant:', {
               tenantId: tenant.id,
-              error: error.message,
+              error: describeError(error),
             });
             Sentry.withScope((scope) => {
               scope.setTag('worker', 'insightGenerator');
@@ -147,7 +148,7 @@ const processInsightJob = async (job) => {
             errors++;
             logger.error('Failed to generate portfolio insights:', {
               tenantId: tenant.id,
-              error: error.message,
+              error: describeError(error),
             });
             Sentry.withScope((scope) => {
               scope.setTag('worker', 'insightGenerator');
@@ -180,8 +181,7 @@ const processInsightJob = async (job) => {
     logger.error('Error processing insight job:', {
       jobId: job.id,
       name,
-      error: error.message,
-      stack: error.stack,
+      error: describeError(error),
       duration: `${Date.now() - startTime}ms`,
     });
     throw error;
@@ -227,7 +227,7 @@ const startInsightGeneratorWorker = () => {
     logger.info('Insight job completed:', {
       jobId: job.id,
       name: job.name,
-      result: job.returnvalue,
+      success: job.returnvalue?.success ?? null,
     });
   });
 

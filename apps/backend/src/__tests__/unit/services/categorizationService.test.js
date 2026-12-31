@@ -11,6 +11,7 @@ jest.mock('../../../utils/categoryCache', () => ({
 jest.mock('../../../services/llm', () => ({
   generateEmbedding: jest.fn(),
   classifyTransaction: jest.fn(),
+  isRateLimitError: jest.fn(() => false),
 }));
 
 jest.mock('../../../../prisma/prisma', () => ({
@@ -28,6 +29,8 @@ const { lookupDescription, addDescriptionEntry } = require('../../../utils/descr
 const { getCategoriesForTenant } = require('../../../utils/categoryCache');
 const geminiService = require('../../../services/llm');
 const prisma = require('../../../../prisma/prisma');
+const logger = require('../../../utils/logger');
+const { isSafeError } = require('@bliss/shared/log-safety');
 
 const { classify, recordFeedback } = require('../../../services/categorizationService');
 
@@ -102,11 +105,50 @@ describe('categorizationService', () => {
       await expect(classify('Starbucks', null, '')).rejects.toThrow();
     });
 
-    it('throws with a meaningful message when all tiers fail', async () => {
-      geminiService.classifyTransaction.mockRejectedValue(new Error('LLM down'));
-      await expect(classify('Weird Store', null, 'tenant1')).rejects.toThrow(
-        'All classification tiers failed'
-      );
+    it('throws an error that names the kind of failure and never the description (#184)', async () => {
+      geminiService.classifyTransaction.mockRejectedValue(new Error('LLM down for "Weird Store"'));
+      const error = await classify('Weird Store', null, 'tenant1').catch((e) => e);
+      expect(error.message).toBe('Classification failed: the AI provider returned an error');
+      expect(isSafeError(error)).toBe(true);
+      expect(JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls])).not.toContain('Weird Store');
+    });
+
+    it('says "timed out" for a timeout, which the review drawer looks for', async () => {
+      geminiService.classifyTransaction.mockRejectedValue(new Error('Gemini classification timed out after 20000ms'));
+      await expect(classify('Weird Store', null, 'tenant1')).rejects.toThrow('timed out');
+    });
+
+    // plaidProcessorWorker runs the provider's own detector on the error that
+    // classify() throws: a recognised error must stay recognised, or the row is
+    // marked FAILED instead of waiting for the next run.
+    it.each([
+      ['gemini', new Error('[429 Too Many Requests] for "Weird Store"')],
+      ['gemini', new Error('You exceeded your current quota')],
+      ['gemini', new Error('Resource has been exhausted')],
+      ['gemini', new Error('Rate limit reached')],
+      ['openai', Object.assign(new Error('slow down'), { status: 429 })],
+      ['openai', Object.assign(new Error('x'), { code: 'rate_limit_exceeded' })],
+      ['openai', Object.assign(new Error('x'), { code: 'insufficient_quota' })],
+      ['openai', new Error('quota')],
+      ['anthropic', Object.assign(new Error('x'), { name: 'RateLimitError' })],
+      ['anthropic', Object.assign(new Error('x'), { error: { type: 'overloaded_error' } })],
+      ['anthropic', Object.assign(new Error('x'), { type: 'rate_limit_error' })],
+      ['anthropic', new Error('Overloaded')],
+    ])('%s: a recognised rate limit is still recognised after it is replaced (%s)', async (provider, original) => {
+      const { isRateLimitError } = require(`../../../services/llm/${provider}Adapter`);
+      expect(isRateLimitError(original)).toBe(true);
+      geminiService.isRateLimitError.mockImplementation(isRateLimitError);
+      geminiService.classifyTransaction.mockRejectedValue(original);
+      const thrown = await classify('Weird Store', null, 'tenant1').catch((e) => e);
+      geminiService.isRateLimitError.mockImplementation(() => false);
+      expect(isRateLimitError(thrown)).toBe(true);
+      expect(thrown.message).toContain('rate limit'); // the review drawer's text
+    });
+
+    it('says "rate limit" whenever the provider detector recognises one, whatever the wording', async () => {
+      geminiService.isRateLimitError.mockReturnValueOnce(true);
+      geminiService.classifyTransaction.mockRejectedValue(new Error('model is overloaded'));
+      await expect(classify('Weird Store', null, 'tenant1')).rejects.toThrow('rate limit');
     });
 
     it('returns source=LLM_UNKNOWN with categoryId=null when the LLM invokes the FALLBACK', async () => {

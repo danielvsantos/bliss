@@ -16,6 +16,7 @@ const { processCashHoldings } = require('./portfolio-handlers/cash-processor');
 const { withTwelveDataPriority } = require('../utils/twelveDataContext');
 const { PRIORITIES } = require('../config/twelveDataCredits');
 const { DEBT_KINDS, isDebtItem } = require('../utils/debtSchedule');
+const { describeError } = require('@bliss/shared/log-safety');
 
 /**
  * Values a mixed list of portfolio items (with their `category`): debts go to
@@ -49,7 +50,7 @@ const processDebtsOfKind = async (job, kind) => {
 
 const processPortfolioJob = async (job, token) => {
     const { name, data } = job;
-    logger.info(`Processing portfolio job: ${name}`, { data });
+    logger.info(`Processing portfolio job: ${name}`, { jobId: job.id, tenantId: data?.tenantId, fields: Object.keys(data || {}) });
 
     // Attach an explicit lock heartbeat to the job so downstream handlers
     // — including those invoked via the `{ ...job, data: ... }` spread
@@ -186,7 +187,7 @@ const processPortfolioJob = async (job, token) => {
                     } catch (error) {
                         errors++;
                         logger.error(`[NightlyRevaluation] Failed to enqueue for tenant ${tenant.id}:`, {
-                            error: error.message,
+                            error: describeError(error),
                         });
                         Sentry.withScope((scope) => {
                             scope.setTag('worker', 'portfolioWorker');
@@ -218,9 +219,8 @@ const processPortfolioJob = async (job, token) => {
         }
     } catch (error) {
         logger.error(`Error processing portfolio job ${name} for job ${job.id}:`, {
-            message: error.message,
-            stack: error.stack,
-            jobData: job.data,
+            error: describeError(error),
+            tenantId: job.data?.tenantId,
         });
         throw error;
     }

@@ -3,6 +3,7 @@ import { StatusCodes } from 'http-status-codes';
 import * as Sentry from '@sentry/nextjs';
 import { cors } from '../../utils/cors';
 import { rateLimiters } from '../../utils/rateLimit';
+import { describeError } from '@bliss/shared/log-safety';
 
 export default async function handler(req, res) {
   // This endpoint lists global reference data, so typically no auth is needed.
@@ -38,7 +39,7 @@ export default async function handler(req, res) {
         return;
       } catch (error) {
         Sentry.captureException(error);
-        console.error("Error fetching currencies:", error);
+        console.error("Error fetching currencies:", describeError(error));
         res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
           error: 'Failed to fetch currencies',
           ...(process.env.NODE_ENV === 'development' && { details: error.message }),

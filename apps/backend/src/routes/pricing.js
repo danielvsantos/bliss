@@ -5,6 +5,7 @@ const { StatusCodes } = require('http-status-codes');
 const apiKeyAuth = require('../middleware/apiKeyAuth');
 const { twelveDataRouteContext } = require('../utils/twelveDataContext');
 const { PRIORITIES } = require('../config/twelveDataCredits');
+const { describeError, safeSymbol } = require('@bliss/shared/log-safety');
 
 const router = express.Router();
 
@@ -42,7 +43,7 @@ router.get('/prices', async (req, res) => {
       });
     }
   } catch (error) {
-    logger.error(`[API] Error in /prices endpoint for ${symbol}: ${error.message}`);
+    logger.error(`[API] Error in /prices endpoint for ${safeSymbol(symbol)}: ${describeError(error)}`);
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ 
       error: 'An internal error occurred while fetching the price.' 
     });

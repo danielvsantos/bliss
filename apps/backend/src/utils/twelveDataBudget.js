@@ -40,6 +40,7 @@ const {
     PRIORITY_NAMES,
 } = require('../config/twelveDataCredits');
 const logger = require('./logger');
+const { describeError } = require('@bliss/shared/log-safety');
 
 const KEY_PREFIX = 'td:budget:v1';
 const FALLBACK_MS = 30_000;
@@ -222,7 +223,7 @@ function createTwelveDataBudget({
         if (now - lastWarnAt >= FALLBACK_MS) {
             lastWarnAt = now;
             logger.warn('twelve_data_budget_fallback', {
-                error: error?.message,
+                error: describeError(error),
                 fallbackLimit: Math.max(1, Math.floor(getLimit() * fallbackShare)),
                 retrySharedInMs: FALLBACK_MS,
             });

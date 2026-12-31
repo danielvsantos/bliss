@@ -8,6 +8,7 @@ import { withAuth } from '../../../utils/withAuth.js';
 import { requireTrustedOrigin } from '../../../utils/trustedOrigin.js';
 import { isRecentAuth } from '../../../utils/recentAuth.js';
 import { reauthenticate } from '../../../services/session.service.js';
+import { describeError } from '@bliss/shared/log-safety';
 
 /**
  * Confirm-identity step-up for the recent sign-in rule (#156, R19–R20).
@@ -85,7 +86,7 @@ export default withAuth(async function handler(req, res) {
     res.status(StatusCodes.OK).json({ ok: true });
   } catch (error) {
     Sentry.captureException(error);
-    console.error('Reauth error:', { message: error?.message });
+    console.error('Reauth error:', { error: describeError(error) });
     res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({ error: 'Failed to confirm identity' });
   }
 });
