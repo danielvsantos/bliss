@@ -41,15 +41,26 @@ When `SIGNUP_MODE=invite_only` (any unknown non-empty value is treated the same:
 
 The invite list itself is managed by the operator through [`/api/admin/invites`](11-admin-api.md#invite-only-sign-up-allowlist).
 
+### Claim mode (#162)
+
+`SIGNUP_MODE=claim` is open until the first tenant exists, then behaves exactly like `invite_only` (same checks, responses and logs). Both tenant-creating paths use one gate, `services/signupGate.service.js`: `getSignupGate()` before the transaction and `admitTenantInTx()` immediately after `tx.tenant.create`. `open`, `invite_only` and unknown values never read or write the claim table.
+
+- **`InstanceClaim`** is a global table with at most one row (`id` = 1, enforced by the primary key and a raw `CHECK`): `claimedAt`, `claimedByTenantId?`. The tenant id has **no foreign key**, so the record survives the deletion of the claiming tenant and may name a tenant that no longer exists. `NULL` means only "already in use when claim mode was turned on".
+- **The insert is the lock.** `admitTenantInTx` runs `INSERT … ON CONFLICT DO NOTHING` (`createMany` + `skipDuplicates`). One row inserted: this sign-up holds the claim, unless another tenant already exists (created by an ungated replica), in which case it is refused and rolled back. No row inserted: already claimed, so the invite is consumed as usual. A concurrent sign-up waits on the insert until the first one commits (it then needs an invite) or rolls back (it gets the claim).
+- **Existing tenants count as claimed.** With no row but at least one tenant, `readClaimState()` inserts the row with a `NULL` tenant. It runs on every check and at API startup (`recordExistingInstance()` in `instrumentation.js`), so the instance stays closed even if all tenants are deleted before the next sign-up attempt.
+- **Fails closed.** Database errors are never caught by the gate: email sign-up returns `500`, Google redirects with `oauth_failed`, no tenant is created. The claim state is not cached.
+- An invited email that makes the claim keeps its invite unused.
+- **Logs**: `instance_claimed { tenantId, claimedAt, path }` after commit and `instance_claim_recorded { reason: 'already_in_use' }`. No email or fingerprint.
+
 ### Security & Encryption
 - **Password Hashing**: User passwords are not stored directly. They are hashed with **scrypt** (`N=2^17, r=8, p=1`) and a unique 16-byte random salt per user, via `services/password.js` behind `AuthService`. See §1.2 for the storage format and the migration from the previous PBKDF2 scheme.
 - **Email Encryption**: The `User.email` field is encrypted at rest in the database using AES-256-GCM. This is handled transparently by a Prisma middleware. The encryption is **searchable**, meaning the email is encrypted deterministically, allowing for lookups while keeping the raw data secure.
 
 ### Data Flow & Logic:
 1.  Receives a `POST` request with user and tenant data.
-2.  Performs a series of validation checks. Fails with `400 Bad Request` on malformed input. In invite-only mode, an email without an unused invite gets `403 SIGNUP_INVITE_REQUIRED` here, **before** the duplicate check (see "Invite-only gate"). A duplicate email does **not** produce a distinguishing response — see "Account-existence disclosure" above.
+2.  Performs a series of validation checks. Fails with `400 Bad Request` on malformed input. In invite-only mode, an email without an unused invite gets `403 SIGNUP_INVITE_REQUIRED` here, **before** the duplicate check (see "Invite-only gate"; the same applies in claim mode once the instance is claimed). A duplicate email does **not** produce a distinguishing response — see "Account-existence disclosure" above.
 3.  Initiates a `prisma.$transaction`.
-4.  **`Tenant` Creation**: A new `Tenant` record is created with the `tenantName`, a default `plan` of 'FREE', and `plaidHistoryDays` set from the `PLAID_HISTORY_DAYS` environment variable (defaults to `1` if not set). This controls how many days of historical transactions are fetched on initial Plaid sync. In invite-only mode the invite is consumed right after (`usedAt`, `usedByTenantId`), in the same transaction.
+4.  **`Tenant` Creation**: A new `Tenant` record is created with the `tenantName`, a default `plan` of 'FREE', and `plaidHistoryDays` set from the `PLAID_HISTORY_DAYS` environment variable (defaults to `1` if not set). This controls how many days of historical transactions are fetched on initial Plaid sync. In invite-only mode the invite is consumed right after (`usedAt`, `usedByTenantId`), in the same transaction; in claim mode the first tenant takes the claim there instead.
 5.  **`User` Creation**: A new `User` is created.
     - The `password` is hashed via `AuthService.hashPassword()`.
     - The `email` is automatically encrypted by the Prisma middleware before being saved.
@@ -163,7 +174,7 @@ The param is read **during render**, not in an effect. `AuthCard` is mounted fro
 
 **3. Invite-only mode gates only the create branch** (`AuthService.SIGNUP_INVITE_REQUIRED`, #99).
 
-A returning Google user returns from the existing-user branch before the gate, whatever `SIGNUP_MODE` is. In the create branch, after the `email_verified` check, an invite-only instance requires an unused `SignupInvite` for the normalized Google email (else it logs `signup_invite_rejected { path: 'google' }` and throws). The invite is consumed inside the tenant `$transaction` with the same conditional `updateMany` as credentials sign-up; a lost race throws the same code. See §1.1 "Invite-only gate".
+A returning Google user returns from the existing-user branch before the gate, whatever `SIGNUP_MODE` is. In the create branch, after the `email_verified` check, an invite-only instance requires an unused `SignupInvite` for the normalized Google email (else it logs `signup_invite_rejected { path: 'google' }` and throws). The invite is consumed inside the tenant `$transaction` with the same conditional `updateMany` as credentials sign-up; a lost race throws the same code. Claim mode uses the same two points. See §1.1 "Invite-only gate" and "Claim mode".
 
 ### Email normalization
 
@@ -282,13 +293,20 @@ sequenceDiagram
 ```
 ---
 
-## 1.5a. `pages/api/auth/signup-mode.js` — Public Sign-Up Mode Flag (#99)
+## 1.5a. `pages/api/auth/signup-mode.js` — Public Sign-Up Mode Flag (#99, #162)
 
-`GET /api/auth/signup-mode` → `200 { inviteOnly: boolean }` with `Cache-Control: public, max-age=60`; `405` for any other method.
+`GET /api/auth/signup-mode`; `405` for any other method.
 
-- Public and unauthenticated: the SPA is a static bundle and cannot read `SIGNUP_MODE`, so the auth page asks here to decide whether to show its invite-only notice.
-- Returns **only** `inviteOnly`: no counts, no emails, no version or environment details (unlike the admin-only `/api/runtime`).
-- No database access, so no rate limiter. Integration tokens are refused by the `/api/auth` denylist entry.
+| Mode and state | Response | `Cache-Control` |
+|---|---|---|
+| `open`, `invite_only`, unknown value | `200 { inviteOnly }` | `public, max-age=60` |
+| `claim`, unclaimed | `200 { inviteOnly: false, claimable: true }` | `no-store` |
+| `claim`, claimed | `200 { inviteOnly: true }` | `public, max-age=60` |
+| `claim`, state unreadable | `503 { error }` | `no-store` |
+
+- Public and unauthenticated: the SPA is a static bundle and cannot read `SIGNUP_MODE`, so the auth page asks here to decide which notice to show.
+- Returns nothing beyond the table above: no counts, no emails, no workspace ids, no version or environment details (unlike the admin-only `/api/runtime`).
+- Outside claim mode there is no database access and no rate limiter. Claim mode reads the database, so it is limited to 100 requests per 5 minutes per address (`rateLimiters.signupMode`, `429`). Integration tokens are refused by the `/api/auth` denylist entry.
 - Informational only: `signup.js` and `findOrCreateGoogleUser` enforce the gate themselves.
 
 ---

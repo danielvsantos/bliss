@@ -68,8 +68,8 @@ Set these per Railway service. Use `${{<service>.VAR}}` reference variables for 
 | `FRONTEND_URL` | API | The web app's public origin, e.g. `https://app.yoursite.com`. Drives CORS -- exact match, no trailing slash. |
 | `TRUST_PROXY_IP_HEADER` | API | `x-real-ip`. Railway's edge overwrites `X-Real-IP` with the real client address; without this setting the API keys every rate limit on the proxy's address, so all users share one sign-in bucket (5 per 5 min for the whole instance). **Set it before deploying a version with #78.** |
 | `COOKIE_DOMAIN` | API | `.yoursite.com` when web + API are siblings on one root domain (shared session). Leave unset otherwise -- never set it to a `*.up.railway.app` value (public suffix; browsers reject it). |
-| `SIGNUP_MODE` | API | Optional. `invite_only` restricts new sign-ups to invited emails; unset means open. See [Invite-only hosting](#invite-only-hosting). |
-| `ADMIN_API_KEY` | API | Optional operator credential. Required to manage invites when `SIGNUP_MODE=invite_only`. |
+| `SIGNUP_MODE` | API | Optional. `claim` lets the first account own the instance and then requires invites; `invite_only` requires them from the start; unset means open. See [Claim mode](#claim-mode) and [Invite-only hosting](#invite-only-hosting). |
+| `ADMIN_API_KEY` | API | Optional operator credential. Required to manage invites when `SIGNUP_MODE` is `invite_only` or `claim`. |
 | `NEXT_PUBLIC_API_URL` | Web (build arg) | Baked into the SPA bundle at build time. Rebuild the web image when it changes. |
 
 > **Port note:** Railway injects `PORT` and routes public traffic to it. The API and backend read `process.env.PORT`; the web/nginx image listens on `80` -- set the web service's target port to `80` in Railway's networking settings (or template `nginx.conf` to `listen ${PORT}`).
@@ -150,6 +150,23 @@ Tenant data is fully isolated. A user in Tenant A cannot see or modify data belo
 
 Every sign-up creates its own tenant, and the first user in it is its admin. Friends on your server therefore get separate workspaces, not a view of yours.
 
+### Claim mode
+
+Use `SIGNUP_MODE=claim` for a new instance on a public address. You create the first account without an invite, and that account owns the instance. From then on, only people you invite can create an account. Nothing needs restarting.
+
+Set these on the API before its first start (a one-click template must set all three):
+
+| Variable | Value |
+|----------|-------|
+| `SIGNUP_MODE` | `claim` |
+| `ADMIN_API_KEY` | A generated secret, e.g. `openssl rand -base64 48`. Without it you cannot invite anyone. |
+| `TRUST_PROXY_IP_HEADER` | `x-real-ip` on Railway. Without it all visitors share one sign-up limit, so a stranger's failed attempts could stop you from claiming your own instance. |
+
+- **Sign up right after the deploy.** The first person to sign up owns the instance, whoever they are. If someone gets there before you, see [Taking your instance back](#taking-your-instance-back).
+- The instance never reopens by itself, even if every workspace is deleted.
+- An instance that already has workspaces closes as soon as the API starts in claim mode.
+- After the claim, invites work as described in [Invite-only hosting](#invite-only-hosting).
+
 ### Invite-only hosting
 
 If you host Bliss for a known group, you probably don't want sign-up open to the internet. Set `SIGNUP_MODE=invite_only` on the API and only emails you have invited can create an account, with email and password or with Google.
@@ -164,9 +181,43 @@ node apps/api/scripts/manage-invites.mjs revoke ana@example.com
 
 - Invites are stored in the database, so you can add or revoke them without redeploying, and you can load them before switching the mode on.
 - An invite is single-use and matches the email exactly (case and surrounding spaces are ignored, but not dots or `+` tags). Existing users can always sign in.
-- Any value other than `open` or `invite_only` is treated as `invite_only`, so a typo locks sign-up instead of opening it.
+- Any value other than `open`, `invite_only` or `claim` is treated as `invite_only`, so a typo locks sign-up instead of opening it.
 - Share the sign-up URL and the invited email with each person. For Claude users, also share the connector URL (your API address ending in `/api/mcp`). See [Bring Your Finances into Bliss with Claude](/docs/guides/bring-your-finances-with-claude).
 - Reference: [Configuration](/docs/configuration#invite-only-sign-up).
+
+### Taking your instance back
+
+Neither procedure needs a copy of the source code.
+
+#### You deleted your workspace
+
+Invite your own email with the admin key, then sign up again with that email. Other people's workspaces are not touched. Use whichever of these suits you:
+
+```bash
+# Docker Compose, from the folder with docker-compose.yml
+docker compose exec api node apps/api/scripts/manage-invites.mjs add me@example.com --url http://localhost:3000
+
+# Railway CLI
+railway ssh --service api --environment <env> -- node apps/api/scripts/manage-invites.mjs add me@example.com
+
+# Any terminal
+curl -X POST https://<api-domain>/api/admin/invites \
+  -H "x-admin-key: <ADMIN_API_KEY>" -H "content-type: application/json" \
+  -d '{"email":"me@example.com"}'
+```
+
+An invite works once per email, for good. If you joined by invite, deleted that workspace and get `INVITE_EXISTS`, invite another address, or a `+` variant such as `me+2@example.com`.
+
+#### Someone else claimed your new instance
+
+> **This erases everything on the instance.** Use it only while the instance holds nothing of value.
+
+1. Set `SIGNUP_MODE=invite_only` on the API and redeploy it. This keeps strangers out during the reset.
+2. Empty the database.
+   - **Docker Compose:** `docker compose down -v`. This also deletes the job queue and uploaded files.
+   - **Railway:** run `DROP SCHEMA public CASCADE; CREATE SCHEMA public;` against the Postgres service. This also removes the `vector` extension. The API creates it again in the next step, so its database user must be allowed to create extensions.
+3. Start the API again (Docker Compose: `docker compose up -d`; Railway: redeploy) and wait until it answers. It recreates the tables when it starts. On Railway, then redeploy the backend.
+4. Open the Sign Up page in your browser. Set `SIGNUP_MODE=claim`, redeploy the API (Docker Compose: `docker compose up -d api`), and sign up immediately. Until you do, anyone can claim the instance.
 
 ---
 

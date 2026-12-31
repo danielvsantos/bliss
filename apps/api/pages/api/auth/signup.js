@@ -9,11 +9,9 @@ import { PASSWORD_MIN_LENGTH } from '../../../utils/passwordPolicy.js';
 import { DEFAULT_CATEGORIES } from '../../../lib/defaultCategories.js';
 import { startSession } from '../../../services/session.service.js';
 import { normalizeEmail } from '../../../utils/normalizeEmail.js';
-import { isInviteOnly } from '../../../utils/signupMode.js';
+import { getSignupGate, admitTenantInTx, logAdmission } from '../../../services/signupGate.service.js';
 import {
   hasUnusedInvite,
-  consumeInviteInTx,
-  logInviteConsumed,
   logInviteRejected,
   INVITE_REQUIRED_BODY,
   SIGNUP_INVITE_REQUIRED,
@@ -70,12 +68,14 @@ export default async function handler(req, res) {
       return;
     }
 
-    // Invite-only gate (#99). Runs BEFORE the existing-user check on purpose:
+    // Sign-up gate (#99, #162): invite-only, or claim mode once the instance
+    // is claimed. Runs BEFORE the existing-user check on purpose:
     // the fake 201 below hides whether an address is registered, and a gate
     // placed after it would re-open that oracle (registered → 201, unknown →
     // 403). Here every address without an unused invite gets the identical
     // 403, registered or not. The rate limiter above still counts the attempt.
-    if (isInviteOnly() && !(await hasUnusedInvite(normalizedEmail))) {
+    const gate = await getSignupGate();
+    if (gate.inviteRequired && !(await hasUnusedInvite(normalizedEmail))) {
       logInviteRejected('credentials', normalizedEmail);
       res.status(StatusCodes.FORBIDDEN).json(INVITE_REQUIRED_BODY);
       return;
@@ -176,7 +176,7 @@ export default async function handler(req, res) {
     const preferredLocale = acceptLanguage.split(',')[0].replace(/-/g, '_');
     
     // Create everything in a transaction
-    const { user, tenant, inviteId } = await prisma.$transaction(async (tx) => {
+    const { user, tenant, admission } = await prisma.$transaction(async (tx) => {
       // First create the tenant
       const tenant = await tx.tenant.create({
         data: {
@@ -186,11 +186,9 @@ export default async function handler(req, res) {
         }
       });
 
-      // Consume the invite in the same transaction: a concurrent sign-up with
-      // the same invite (or a failure below) rolls this whole tenant back.
-      const inviteId = isInviteOnly()
-        ? await consumeInviteInTx(tx, normalizedEmail, tenant.id)
-        : undefined;
+      // Claim the instance or consume the invite in the same transaction: a
+      // lost race (or a failure below) rolls this whole tenant back.
+      const admission = await admitTenantInTx(tx, { email: normalizedEmail, tenantId: tenant.id });
 
       // Then create the user using the AuthService.
       // The first user in a new tenant is always the owner — grant admin role.
@@ -248,10 +246,10 @@ export default async function handler(req, res) {
         skipDuplicates: true,
       });
 
-      return { user, tenant, inviteId };
+      return { user, tenant, admission };
     });
 
-    if (inviteId !== undefined) logInviteConsumed('credentials', inviteId, tenant.id);
+    logAdmission('credentials', admission, tenant.id);
 
     // To ensure consistency with the signin response, nest tenant within user
     const userWithTenant = { ...user, tenant };
@@ -266,7 +264,7 @@ export default async function handler(req, res) {
     return;
 
   } catch (error) {
-    // Lost the race for a single-use invite: an expected outcome, not an error.
+    // Lost the race for the claim or a single-use invite: an expected outcome, not an error.
     if (error?.code === SIGNUP_INVITE_REQUIRED) {
       logInviteRejected('credentials', email);
       res.status(StatusCodes.FORBIDDEN).json(INVITE_REQUIRED_BODY);

@@ -26,6 +26,12 @@ describe('useSignupMode', () => {
     await waitFor(() => expect(result.current.inviteOnly).toBe(true));
   });
 
+  it('reports an instance that is still waiting for its owner', async () => {
+    vi.mocked(api.getSignupMode).mockResolvedValue({ inviteOnly: false, claimable: true });
+    const { result } = renderHook(() => useSignupMode(), { wrapper: makeWrapper() });
+    await waitFor(() => expect(result.current).toEqual({ inviteOnly: false, claimable: true }));
+  });
+
   it('is open while loading', () => {
     vi.mocked(api.getSignupMode).mockReturnValue(new Promise(() => {}));
     const { result } = renderHook(() => useSignupMode(), { wrapper: makeWrapper() });

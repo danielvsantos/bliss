@@ -88,6 +88,7 @@ export const rateLimiters = {
     // forced sign-in), hence its own, roomier limiter.
     refresh: createRateLimiter({ max: 60, windowMs: 5 * 60 * 1000 }),
     signup: createRateLimiter({ max: 5, windowMs: 5 * 60 * 1000 }),      // 5 signups per 5 min
+    signupMode: createRateLimiter({ max: 100, windowMs: 5 * 60 * 1000 }), // 100 sign-up status reads per 5 min (claim mode only: it reads the DB)
     tags: createRateLimiter({ max: 100, windowMs: 5 * 60 * 1000 }), // 100 tag  per 5 min
     subscriptions: createRateLimiter({ max: 120, windowMs: 5 * 60 * 1000 }), // 120 subscriptions API calls per 5 min (reads + row actions)
     tenants: createRateLimiter({ max: 10, windowMs: 5 * 60 * 1000 }),     // 10 tenants per 5 min

@@ -29,6 +29,8 @@ import { PASSWORD_MIN_LENGTH } from "@/lib/password-policy";
 // Invite-only sign-up (#99). Both are i18n keys.
 const INVITE_ONLY_NOTICE =
   "This Bliss instance is invite-only. Use the email address you were invited with.";
+const CLAIM_NOTICE =
+  "This Bliss is new. The first account created here will own it. After that, people will need an invite to join.";
 const INVITE_REQUIRED_MESSAGE =
   "This email hasn't been invited to this Bliss instance. Ask the person who runs it for an invite.";
 
@@ -323,7 +325,7 @@ function SignInForm({ demoMode = false }: { demoMode?: boolean }) {
 function SignUpForm() {
   const { t } = useTranslation();
   const { signUp } = useAuth();
-  const { inviteOnly } = useSignupMode();
+  const { inviteOnly, claimable } = useSignupMode();
   const navigate = useNavigate();
   const [error, setError] = useState("");
   const [isPending, setIsPending] = useState(false);
@@ -386,6 +388,16 @@ function SignUpForm() {
             style={{ padding: "10px 14px", fontSize: "0.8125rem", lineHeight: 1.6 }}
           >
             {t(INVITE_ONLY_NOTICE)}
+          </div>
+        )}
+        {claimable && (
+          <div
+            role="status"
+            data-testid="claim-notice"
+            className="rounded-lg bg-brand-primary/10 text-brand-deep border border-brand-primary/20"
+            style={{ padding: "10px 14px", fontSize: "0.8125rem", lineHeight: 1.6 }}
+          >
+            {t(CLAIM_NOTICE)}
           </div>
         )}
 

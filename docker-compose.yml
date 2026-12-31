@@ -54,6 +54,10 @@ services:
       NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
       BACKEND_URL: http://backend:3001
+      # Optional: who may sign up (open | invite_only | claim), and the operator
+      # key that manages invites
+      SIGNUP_MODE: ${SIGNUP_MODE:-}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
       STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
       LOCAL_STORAGE_DIR: /app/data/uploads
       # Optional: GCS (only needed when STORAGE_BACKEND=gcs)

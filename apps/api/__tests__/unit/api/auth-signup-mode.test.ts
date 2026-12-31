@@ -8,6 +8,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 vi.mock('../../../utils/cors.js', () => ({ cors: () => false }));
 
 import handler from '../../../pages/api/auth/signup-mode.js';
+import { rateLimiters } from '../../../utils/rateLimit.js';
 
 function makeRes() {
   const res: any = { headers: {} as Record<string, unknown> };
@@ -55,5 +56,23 @@ describe('GET /api/auth/signup-mode', () => {
     const res = call(method);
     expect(res._status).toBe(405);
     expect(res.headers.Allow).toEqual(['GET']);
+  });
+
+  // Only claim mode reads the database, so only it is rate limited.
+  it('answers synchronously, without the limiter, outside claim mode', () => {
+    process.env.SIGNUP_MODE = 'invite_only';
+    const limiter = vi.spyOn(rateLimiters, 'signupMode');
+    expect(call()._status).toBe(200);
+    expect(limiter).not.toHaveBeenCalled();
+    limiter.mockRestore();
+  });
+
+  it('is rate limited in claim mode', async () => {
+    process.env.SIGNUP_MODE = 'claim';
+    const limiter = vi.spyOn(rateLimiters, 'signupMode').mockImplementation(((_req: unknown, res: any) => {
+      res.status(429).json({ error: 'Too Many Requests', code: 'RATE_LIMITED' });
+    }) as any);
+    expect(call()._status).toBe(429);
+    limiter.mockRestore();
   });
 });

@@ -129,7 +129,7 @@ Re-generates Gemini embedding vectors for all existing `GlobalEmbedding` rows un
 
 ### Invite-only sign-up allowlist
 
-`/api/admin/invites` (`pages/api/admin/invites.js`, #99) manages the per-email allowlist enforced when `SIGNUP_MODE=invite_only` (see [User Identity §1.1](01-user-identity.md#invite-only-gate-99)). It works whatever `SIGNUP_MODE` is, so invites can be loaded before the gate is turned on, and takes effect immediately (no redeploy).
+`/api/admin/invites` (`pages/api/admin/invites.js`, #99) manages the per-email allowlist enforced when `SIGNUP_MODE=invite_only`, and when `SIGNUP_MODE=claim` once the instance is claimed (see User Identity §1.1, [Invite-only gate](01-user-identity.md#invite-only-gate-99) and [Claim mode](01-user-identity.md#claim-mode-162)). It works whatever `SIGNUP_MODE` is, so invites can be loaded before the gate is turned on, and takes effect immediately (no redeploy).
 
 Same `x-admin-key` auth as above (`isAdminAuthorized(req, 'admin/invites')`, fails closed). The route is also on `INTEGRATION_DENYLIST`, so an integration token is refused (`403 NOT_AVAILABLE_TO_INTEGRATIONS`) before the key check runs. This is the only route that returns invited emails; it never logs them.
 

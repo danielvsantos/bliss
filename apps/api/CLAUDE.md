@@ -11,7 +11,7 @@ All files use `import` / `export`. Never use `require()` in this app.
 ```
 apps/api/
   pages/api/            # File-based API routes (the core of this app)
-    auth/               # signin, signup, signup-mode (public invite-only flag, #99), signout, session, change-password, google-token, refresh, reauth, sessions/revoke-others (#156), [...nextauth]
+    auth/               # signin, signup, signup-mode (public invite-only / claimable flags, #99, #162), signout, session, change-password, google-token, refresh, reauth, sessions/revoke-others (#156), [...nextauth]
     integrations/       # index, [id], [id]/keys (index, [keyId]) — admin-only integration token management (#84)
     transactions/       # CRUD (index), bulk (PATCH recategorise, #141), export, merchant-history
     imports/            # upload, detect-adapter, adapters, adapters/[id], pending, similar, [id], [id]/rows/[rowId], [id]/seeds, [id]/confirm-seeds
@@ -121,7 +121,7 @@ The limiter runs before CORS, so `createRateLimiter` sets the CORS headers itsel
 | `descriptionHash.js` | SHA-256 hash for description-based cache lookups |
 | `encryption.js` | Encryption field configuration and helpers |
 | `validateEnv.js` | Startup validation of required env vars (warns on an unknown `SIGNUP_MODE`) |
-| `signupMode.js` | `getSignupMode()` / `isInviteOnly()` — the only reader of `SIGNUP_MODE`, per request, fails closed (#99) |
+| `signupMode.js` | `getSignupMode()` / `isInviteOnly()` (true for every mode but `open`) — the only reader of `SIGNUP_MODE`, per request, fails closed (#99) |
 
 ## Prisma client (`prisma/prisma.js`)
 
@@ -206,6 +206,7 @@ pnpm test:integration   # integration only (requires bliss_test DB)
 | `incomeTerms.service.js` | IncomeTerms body validation/whitelisting, serialization, stream-category eligibility |
 | `integrations.service.js` | Integrations & API keys (#84): body validation, key creation payload (`buildApiKey`), serialization that never exposes `keyHash` (adds `oauth` for OAuth connections) |
 | `signupInvite.service.js` | Invite-only sign-up (#99): `hasUnusedInvite`, `consumeInviteInTx` (atomic, single-use), admin CRUD; normalizes every email, never logs one |
+| `signupGate.service.js` | The one sign-up gate for both tenant-creating paths, including claim mode (#162): `getSignupGate`, `admitTenantInTx`, `logAdmission`, `recordExistingInstance` |
 | `oauth.service.js` | OAuth 2.1 for MCP connectors (#89): client registration, authorization requests, consent approve/deny, code exchange, refresh rotation + reuse detection, revocation |
 
 ## Lib

@@ -361,10 +361,13 @@ class APIClient {
     return response.data;
   }
 
-  /** Public sign-up mode flag (#99). Only ever `{ inviteOnly }`. */
-  async getSignupMode(): Promise<{ inviteOnly: boolean }> {
+  /** Public sign-up mode flags (#99). `claimable` only while the instance has no owner yet (#162). */
+  async getSignupMode(): Promise<{ inviteOnly: boolean; claimable?: true }> {
     const response = await this.client.get('/api/auth/signup-mode');
-    return { inviteOnly: response.data?.inviteOnly === true };
+    return {
+      inviteOnly: response.data?.inviteOnly === true,
+      ...(response.data?.claimable === true ? { claimable: true as const } : {}),
+    };
   }
 
   async signin(data: SignInRequest): Promise<{ user: User }> {

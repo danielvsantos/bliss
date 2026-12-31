@@ -2,11 +2,9 @@ import prisma from '../prisma/prisma';
 import { DEFAULT_CATEGORIES } from '../lib/defaultCategories.js';
 import { hashPassword, verifyPassword, needsRehash } from './password.js';
 import { normalizeEmail } from '../utils/normalizeEmail.js';
-import { isInviteOnly } from '../utils/signupMode.js';
+import { getSignupGate, admitTenantInTx, logAdmission } from './signupGate.service.js';
 import {
   hasUnusedInvite,
-  consumeInviteInTx,
-  logInviteConsumed,
   logInviteRejected,
   SIGNUP_INVITE_REQUIRED,
 } from './signupInvite.service.js';
@@ -125,7 +123,7 @@ export class AuthService {
    */
   static GOOGLE_EMAIL_UNVERIFIED = 'GOOGLE_EMAIL_UNVERIFIED';
   static GOOGLE_ACCOUNT_EXISTS = 'GOOGLE_ACCOUNT_EXISTS';
-  /** Invite-only mode (#99): no unused SignupInvite for this Google email. */
+  /** Invite-only, or claimed (#99, #162): no unused SignupInvite for this Google email. */
   static SIGNUP_INVITE_REQUIRED = SIGNUP_INVITE_REQUIRED;
 
   /**
@@ -171,10 +169,11 @@ export class AuthService {
       return { user: existingUser, isNew: false };
     }
 
-    // Invite-only gate (#99): only the create branch. A returning Google user
+    // Sign-up gate (#99, #162): only the create branch. A returning Google user
     // has already returned above, whatever the mode. `email` is Google's
     // verified address (checked first thing in this method).
-    if (isInviteOnly() && !(await hasUnusedInvite(email))) {
+    const gate = await getSignupGate();
+    if (gate.inviteRequired && !(await hasUnusedInvite(email))) {
       logInviteRejected('google', email);
       const err = new Error('Sign-up on this instance is by invitation only.');
       err.code = AuthService.SIGNUP_INVITE_REQUIRED;
@@ -182,7 +181,7 @@ export class AuthService {
     }
 
     // Create new tenant, user, and seed default categories in a transaction
-    const { tenant, user, inviteId } = await prisma.$transaction(async (tx) => {
+    const { tenant, user, admission } = await prisma.$transaction(async (tx) => {
       const tenant = await tx.tenant.create({
         data: {
           name: `${name}'s Workspace`,
@@ -191,9 +190,9 @@ export class AuthService {
         },
       });
 
-      // Single-use: consumed atomically with the tenant. Its error carries
-      // the same SIGNUP_INVITE_REQUIRED code if a concurrent sign-in won.
-      const inviteId = isInviteOnly() ? await consumeInviteInTx(tx, email, tenant.id) : undefined;
+      // The claim or the invite is taken atomically with the tenant. The error
+      // carries the same SIGNUP_INVITE_REQUIRED code if a concurrent sign-up won.
+      const admission = await admitTenantInTx(tx, { email, tenantId: tenant.id });
 
       // Create new user with Google credentials.
       // This path creates a brand-new tenant, so the user is the tenant owner — grant admin.
@@ -221,10 +220,10 @@ export class AuthService {
         skipDuplicates: true,
       });
 
-      return { tenant, user, inviteId };
+      return { tenant, user, admission };
     });
 
-    if (inviteId !== undefined) logInviteConsumed('google', inviteId, tenant.id);
+    logAdmission('google', admission, tenant.id);
 
     return { user, isNew: true };
   }
