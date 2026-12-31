@@ -17,6 +17,8 @@ PLAID_ENV=sandbox          # sandbox, development, or production
 
 For testing, use `sandbox` with credentials `user_good` / `pass_good`.
 
+Without these keys, the onboarding wizard's Plaid option reads *Plaid isn't set up on this server* and links back to this guide, instead of showing a button that never enables. The API answers `POST /api/plaid/create-link-token` with `503 { "code": "PLAID_NOT_CONFIGURED" }`. For EU banks you don't need Plaid at all: see [EU Bank Sync with Enable Banking](/docs/guides/enable-banking).
+
 ## Connecting an account
 
 1. Navigate to **Accounts** and click **Connect Bank Account**.
@@ -41,6 +43,7 @@ The account detail view shows:
 - **Sync logs** with error details
 - **Token rotation** — re-authenticate if Plaid tokens expire
 - **Re-sync** — trigger a manual sync at any time
+- **Fetch older transactions** — pick a start date (up to two years back) to backfill history for that account. Connections start with a short window (`PLAID_HISTORY_DAYS`, default 1 day), so this is how you widen it after checking the first sync looks right, without reconnecting.
 
 ## Deleting an account
 
@@ -61,3 +64,4 @@ Plaid provides its own category hints, which Bliss passes to the AI pipeline as 
 
 - [AI classification](/docs/guides/ai-classification) — understand how the pipeline classifies transactions
 - [Importing transactions](/docs/guides/importing-transactions) — supplement Plaid with CSV imports
+- [EU Bank Sync with Enable Banking](/docs/guides/enable-banking) — EU banks Plaid does not serve affordably (e.g. Revolut ES)

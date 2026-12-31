@@ -93,7 +93,7 @@ When neither exact nor vector match is found, the description is sent to the con
    - **ABSOLUTE CERTAINTY**: A confidence in the **0.86–0.90** band, only valid when ALL of: (a) merchant is a globally recognized brand, (b) bank category hint matches the chosen category, (c) amount is typical for that category. With the default `autoPromoteThreshold` of 0.90, this is the only path an LLM classification can auto-promote.
    - **LLM_UNKNOWN**: `{ categoryId: null, confidence: 0, reasoning, source: 'LLM_UNKNOWN' }`. The model invoked the explicit FALLBACK in the prompt because no category fit with confidence ≥0.30. Workers route these rows to manual review (the description shows up unclassified — better than a wrong guess).
    The `reasoning` string is stored in `PlaidTransaction.classificationReasoning` and surfaced in the Transaction Review deep-dive drawer.
-6. On API failure: retries up to 5 times with exponential backoff (shared `withRetry` in `baseAdapter.js`), then throws `'All classification tiers failed…'`. The calling worker handles this by leaving the transaction without a category.
+6. On API failure: retries up to 5 times with exponential backoff (shared `withRetry` in `baseAdapter.js`), then throws a `SafeError` that names only the kind of failure: `Classification failed: rate limit reached…`, `…the AI provider timed out`, `…the AI provider returned an error`, or our own validation text (#184). The kind is decided on the original error with the active provider's `isRateLimitError()`, before it is replaced. The description, the model's reason and its raw answer are never logged. The calling worker handles this by leaving the transaction without a category.
 
 **Retry/backoff**: Shared `withRetry` in `services/llm/baseAdapter.js` with `MAX_RETRIES = 5` and `BASE_DELAY_MS = 1000`. Rate-limit errors (429) use a longer `RATE_LIMIT_BASE_DELAY_MS = 60_000` (60s → 120s → 180s).
 
@@ -317,3 +317,5 @@ All tuning constants for the four-tier waterfall live in `src/config/classificat
 `geminiService.js` accesses encrypted transaction data. The PBKDF2 key derivation used for AES-256-GCM decryption is computationally expensive. The encryption module caches derived keys in an LRU cache to avoid re-deriving the key on every decrypted field access.
 
 `descriptionCache.js` no longer accesses encrypted data directly — it reads from the `DescriptionMapping` table which stores SHA-256 hashes (not encrypted descriptions). This eliminates the decryption overhead that previously made cache warming expensive for large tenants.
+
+Review text (`PlaidTransaction`, `StagedImportRow`, #184) uses one shared salt, and its key is kept outside the LRU cache, so a page of 500 rows costs one derivation.

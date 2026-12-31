@@ -104,6 +104,8 @@ merge or dismiss `destructiveHint: true`.
 | Portfolio & passive income | `get_portfolio_holdings`, `get_portfolio_history`, `get_equity_analysis`, `get_passive_income`, `get_holding_details` | `set_asset_class`, `manage_manual_values`, `manage_income_and_debt_terms`, `manage_passive_income_streams` |
 | Subscriptions | `list_subscriptions` | `update_subscription` |
 
+`list_imports` with an `importId` also works for a finished import: it returns the summary, `lastCommit` and only the unresolved rows still kept (30 days, #184), or an empty list.
+
 Parameters and wrapped routes per tool: the generated
 [tool reference](../../guides/mcp-tool-reference.md).
 

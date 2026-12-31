@@ -34,7 +34,7 @@ const BATCH_SIZE = 500;
  * The new stored text for one value, or throws. `stored` is the column as text;
  * for a Json column that is its JSON source.
  */
-export function convertValue(stored, config, decrypting) {
+function convertValue(stored, config, decrypting) {
   const value = config.json ? JSON.parse(stored) : stored;
   if (decrypting) {
     const plain = decryptField(value, config);

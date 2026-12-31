@@ -50,6 +50,8 @@ The unique key plus `createMany({ skipDuplicates: true })` is the provider-level
 | `pending` / `paymentChannel` | `false` / `null` |
 | `rawJson` | the full transaction, AES-256-GCM encrypted |
 
+`name` and `merchantName` are encrypted at rest like Plaid's (#184).
+
 Only `status = 'BOOK'` is ingested (R9). Pending items are counted (`pendingSeen`) but never stored, until it is confirmed that Revolut keeps `entry_reference` when a pending item books.
 
 ## 24.4 Label rule (decision D3) — `@bliss/shared/bank-tx-label`

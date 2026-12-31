@@ -21,5 +21,6 @@ export default {
   'multi-tenant-deployment': 'Multi-Tenant Deployment',
   maintenance: 'Maintenance',
   'processing-status': 'Why Are My Numbers Updating?',
+  'upgrade-encrypted-review-data': 'Upgrade: Encrypted Review Data',
   'key-rotation': 'Key Rotation',
 };

@@ -99,6 +99,8 @@ In Google Cloud Console, set the Authorized Redirect URI to `<NEXTAUTH_URL>/api/
 
 Enable Banking credentials are **per workspace** (#148): each workspace admin creates their own free Enable Banking application (5 accounts in restricted mode) and enters it in **Settings → Bank sync**, so hosted friends never share your application or its quota. The operator only sets the server-wide schedule (`ENABLE_BANKING_SYNC_TIMES`, `ENABLE_BANKING_DAILY_BUDGET`) and, if needed, `ENABLE_BANKING_REDIRECT_URL`, on both the API and the backend. The callback URL (`https://<api-domain>/api/enablebanking/callback`) is the same for every workspace and each admin registers it on their own application.
 
+**Upgrading an instance from before encrypted review data (#184):** set `REVIEW_ENCRYPTION_WRITES=off` on the API and every backend service **before** the new version deploys, then follow [Upgrade: Encrypted Review Data](/docs/guides/upgrade-encrypted-review-data).
+
 **Upgrading from the server-wide app:** `ENABLE_BANKING_APP_ID` / `ENABLE_BANKING_PRIVATE_KEY(_PATH)` are no longer read. Right after deploying, save the same application id and key in Settings → Bank sync of the workspace that owns the existing connections; they resume without a reconnect. Then remove the variables (both services warn at startup while they are set). Details: [EU Bank Sync with Enable Banking](/docs/guides/enable-banking#upgrading-from-the-server-wide-setup).
 
 ### Sentry

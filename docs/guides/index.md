@@ -24,4 +24,5 @@ Step-by-step walkthroughs for getting the most out of Bliss. Start with Docker Q
 | [Why Are My Numbers Updating?](/docs/guides/processing-status) | The header status chip, page banners and the Processing tab: what is recalculating and when it's done |
 | [Multi-Tenant Deployment](/docs/guides/multi-tenant-deployment) | Recommended architecture for hosting Bliss as a multi-user service |
 | [Maintenance](/docs/guides/maintenance) | Fix stale or wrong data, rebuild caches, and verify what is deployed |
+| [Upgrade: Encrypted Review Data](/docs/guides/upgrade-encrypted-review-data) | Release notes and steps for the version that encrypts bank-sync and import review rows |
 | [Key Rotation](/docs/guides/key-rotation) | Rotating `ENCRYPTION_SECRET` and every other Bliss-owned secret safely |

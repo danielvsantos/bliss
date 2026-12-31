@@ -11,7 +11,7 @@
   {
     "slug": "user-identity",
     "title": "User Identity & Auth",
-    "description": "Registration, sign-in, JWT sessions, Google OAuth, RBAC roles",
+    "description": "Registration, sign-in, sessions (15-min access token + rotating refresh token), Google OAuth, RBAC roles",
     "order": 1,
     "layers": {
       "api": "docs/specs/api/01-user-identity.md",
@@ -157,7 +157,7 @@
   {
     "slug": "insights",
     "title": "Insights Engine",
-    "description": "AI-generated financial insights across 7 analysis lenses",
+    "description": "AI-generated financial insights across 16 analysis lenses",
     "order": 15,
     "layers": {
       "api": "docs/specs/api/15-insights.md",
@@ -264,6 +264,28 @@
       "api": "docs/specs/api/26-activity-api.md",
       "backend": "docs/specs/backend/23-activity-tracking.md",
       "frontend": "docs/specs/frontend/26-processing-status.md"
+    }
+  },
+  {
+    "slug": "enable-banking",
+    "title": "Enable Banking (EU PSD2)",
+    "description": "EU bank sync through Enable Banking: PSD2 consent, account mapping and provider switch, scheduled polling within the bank budget, feeding the existing review queue",
+    "order": 27,
+    "layers": {
+      "api": "docs/specs/api/27-enable-banking-api.md",
+      "backend": "docs/specs/backend/24-enable-banking.md",
+      "frontend": "docs/specs/frontend/27-enable-banking.md"
+    }
+  },
+  {
+    "slug": "etoro-copy-trading",
+    "title": "eToro Copy Trading",
+    "description": "Read-only eToro key per account: nightly copy values on Copy Trading holdings and ETF-style look-through of each copy's holdings in Equity Analysis",
+    "order": 28,
+    "layers": {
+      "api": "docs/specs/api/28-etoro-api.md",
+      "backend": "docs/specs/backend/25-etoro-copy-trading.md",
+      "frontend": "docs/specs/frontend/28-etoro-copy-trading.md"
     }
   }
 ]

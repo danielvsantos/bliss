@@ -95,7 +95,7 @@ Returns recent promoted Plaid transactions matching a merchant name, used by the
 
 -   **Auth**: JWT via `withAuth`.
 -   **Query params**: `description` (required, the merchant name to search), `limit` (optional, default 10, max 50).
--   **Logic**: Because `Transaction.description` is encrypted (non-searchable), this endpoint searches `PlaidTransaction` by `merchantName` and `name` fields (unencrypted, case-insensitive contains) where `promotionStatus = 'PROMOTED'`. Results are scoped to the tenant's Plaid items and enriched with category data.
+-   **Logic**: Because `Transaction.description` is encrypted (non-searchable), this endpoint searches `PlaidTransaction` by `merchantName` and `name` where `promotionStatus = 'PROMOTED'`. These are encrypted too, with the shared review salt (#184), so the match runs in the API: rows are read newest first (`date`, then `id`) in pages of 2,000, decrypted and matched until `limit` is reached. `utils/likeMatch.js` keeps the SQL `ILIKE '%term%'` behaviour, including `%` and `_` as wildcards. A search without a match reads every promoted row (about 0.5 s for 20,000). Results are scoped to the tenant's Plaid items and enriched with category data.
 -   **Response**: Array of objects with `id`, `transaction_date`, `description`, `debit`, `credit`, `currency`, `source`, `category` (with name/group), and `account`.
 
 ---

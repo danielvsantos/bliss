@@ -302,6 +302,23 @@ against a host already known to be vulnerable. It is deliberately **not** on
 If `ADMIN_API_KEY` is unset, the endpoint rejects every request — the same
 fail-closed behaviour as the other admin routes. Set it to any high-entropy
 string; it does not need to match anything else.
+## Encrypting stored review data
+
+One-off conversion for an instance that held data before #184, and a no-op
+otherwise. `apps/api/scripts/encrypt-review-data.mjs` encrypts the bank-sync and
+import review rows written by older versions. Preview it with `--dry-run`. The
+order of steps, the rollback and what old logs and backups still hold are in
+[Upgrade: Encrypted Review Data](/docs/guides/upgrade-encrypted-review-data).
+
+## How long import rows are kept
+
+When an import finishes, its committed, skipped and certain-duplicate rows are
+deleted. Rows that were left out (no category, or an error) stay visible and
+read-only for **30 days**, so you can see what was missed and import the file
+again: duplicate detection skips what is already there. The backend deletes them
+daily at 02:00 UTC and once at startup. The import record, with its file name,
+date, row total and result, stays. Imports still in review do not expire.
+
 ## Normalizing stored email addresses
 
 One-off migration, and a no-op on any instance created after the change that

@@ -105,6 +105,4 @@ async function sweepFinishedImports({ now = new Date() } = {}) {
 module.exports = {
     finalizeCommit,
     sweepFinishedImports,
-    RESOLVED_ROW_STATUSES,
-    UNRESOLVED_ROW_RETENTION_DAYS,
 };
